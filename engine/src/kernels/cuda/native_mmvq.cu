@@ -2803,14 +2803,64 @@ __global__ void native_q8_0_packed_kernel(const int8_t* __restrict__ qs, const h
     }
 }
 
-struct Q8Packed { const int8_t* qs; const half* d; int n_in, n_out; };
+struct Q8Packed { const int8_t* qs; const half* d; int n_in, n_out; bool volta_head = false; };
 std::unordered_map<const void*, Q8Packed>& q8_packed_registry() {
     static std::unordered_map<const void*, Q8Packed> registry;
     return registry;
 }
 
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+// MTP and the verifier both read this head. Load aligned pairs of int8x4 from the split
+// planes, one warp per row. Each lane emulates the four original warps at that lane,
+// including their two contributions 32 quant blocks apart, in the same FP32 order.
+template<int NC>
+__global__ void q8_head_v70(const int2* __restrict__ qs, const half* __restrict__ scales,
+                            const Q81Block* __restrict__ x, float* __restrict__ y, int rows) {
+    const int row = blockIdx.x * 4 + threadIdx.y;
+    const int lane = threadIdx.x;
+    float sum[NC] = {};
+#pragma unroll
+    for (int w = 0; w < 4; ++w) {
+        float part[NC] = {};
+#pragma unroll
+        for (int step = 0; step < 2; ++step) {
+            const int b = 8 * w + lane / 4 + 32 * step;
+            const int offset = row * 64 + b;
+            const int2 v = __ldcs(qs + 4 * offset + lane % 4);
+            const float scale = scales[offset];
+#pragma unroll
+            for (int j = 0; j < NC; ++j) {
+                const auto& a = x[64 * j + b];
+                const int* u = reinterpret_cast<const int*>(a.qs) + 2 * (lane % 4);
+                const int dot = STRATA_DP4A(v.y, u[1], STRATA_DP4A(v.x, u[0], 0));
+                part[j] += scale * __low2float(a.ds) * float(dot);
+            }
+        }
+#pragma unroll
+        for (int j = 0; j < NC; ++j) sum[j] += part[j];
+    }
+#pragma unroll
+    for (int j = 0; j < NC; ++j) {
+        const float total = warp_sum(sum[j]);
+        if (lane == 0) y[j * rows + row] = total;
+    }
+}
+
+bool volta_head_shape(int n_in, int n_out) {
+    return n_in == 2048 && n_out == 248320;
+}
+#endif
+
 template<int NCOLS>
 void q8_packed_launch(const Q8Packed& w, const Q81Block* x, float* y, cudaStream_t s) {
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+    if constexpr (NCOLS <= 5) {
+        if (volta_head_shape(w.n_in, w.n_out) && w.volta_head) {
+            q8_head_v70<NCOLS><<<w.n_out / 4, dim3(32, 4), 0, s>>>(reinterpret_cast<const int2*>(w.qs), w.d, x, y, w.n_out);
+            return;
+        }
+    }
+#endif
     const bool persist = w.n_in <= Q8P_PERSIST_MAX_IN;
     const int grid = persist ? (std::min)(w.n_out, Q8P_PERSIST_GRID) : w.n_out;
     if (s26_tsum_on())
@@ -3109,7 +3159,17 @@ bool q8_sm60_pack_impl(const void* weights, int n_in, int n_out, const char* wha
     (void) weights; (void) n_in; (void) n_out; (void) what; (void) quiet;
     return false;
 #else
-    if (!q8_sm60_on() || !weights || !native_q8_0_packed_eligible(n_in, n_out)) return false;
+    bool volta_head = false;
+#ifdef STRATA_Q4_OPT
+    const char* v = std::getenv("STRATA_V100_HEAD");
+    if (v && v[0] == '1' && volta_head_shape(n_in, n_out) && !q8_sm60_on() && !q8_inplace_on()) {
+        int dev = 0;
+        cudaDeviceProp p{};
+        volta_head = cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+                     strata::cc_of(p.major, p.minor) == 70;
+    }
+#endif
+    if ((!q8_sm60_on() && !volta_head) || !weights || !native_q8_0_packed_eligible(n_in, n_out)) return false;
     if (q8_packed_registry().count(weights)) return true;
     const std::size_t count = std::size_t(n_in / 32) * std::size_t(n_out);
     const std::size_t bytes = count * 34;
@@ -3129,10 +3189,10 @@ bool q8_sm60_pack_impl(const void* weights, int n_in, int n_out, const char* wha
         std::fprintf(stderr, "strata q8 sm60: packing the %s failed; it keeps the GGUF layout\n", what);
         return false;
     }
-    q8_packed_registry()[weights] = Q8Packed{qs, d, n_in, n_out};
+    q8_packed_registry()[weights] = Q8Packed{qs, d, n_in, n_out, volta_head};
     q8_sm60_owned()[weights] = packed;
     if (!quiet)
-        std::fprintf(stderr, "strata q8 sm60: packed %s (%d x %d, %.0f MiB more VRAM)\n", what, n_out, n_in,
+        std::fprintf(stderr, "strata q8: packed %s (%d x %d, %.0f MiB more VRAM)\n", what, n_out, n_in,
                      double(bytes) / 1048576.0);
     return true;
 #endif

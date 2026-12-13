@@ -260,3 +260,5 @@ CPU validation in ./cfg/gguf/olduniform.py compared experts 0, 127 and 255 in al
 Trial STRATA_V100_MOE on sm_70 only, off by default. Bit 1 specializes the fused gate/up loop counts and row stride for 2048 × 512. Bit 2 replaces down staging with 4 warps per CTA, four rows per warp and warp_sum of S27 dp4a products. Requires two Q4_K matrices, fused mode, no hot/cold split, at most 128 entries and no 512-thread override. Pending trace, token and speed gates.
 
 Trial STRATA_V100_Q4_MMA=1 extends tile 5 to Q4_K pairs. Stage one scaled activation sum per group of 32 using dp4a, then apply the same minimum correction FMA after each scaled dot product. The tile already scales in registers. Automatic threshold is 160 entries per expert. Test long prompts separately. Off by default.
+
+Trial STRATA_V100_HEAD=1 repacks the 2048 × 248320 Q8_0 head in split planes. Loads aligned int2 pairs and reproduces the four warp partial sums per lane for one to five columns. The head is shared by the trunk and drafter. Off by default.
