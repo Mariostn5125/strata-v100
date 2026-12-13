@@ -36,6 +36,15 @@ The Qwen4 Control gate and the separate .strata loader require sm_75 in the base
 
 ## Validation
 
+The `strata` Release build completed with `q4_lite` geometry, sm_70 only and eight verify
+rows. All CUDA dependencies resolve. Control recognized the actual GGUF binary with a
+supplied sm_70 architecture. The attention-mode and causal-mask host test passed.
+
+The broader drafting tests had 445 passes, two skips and one import error under Python 3.11.
+The failing split-engine test passed separately with a nested string quote in
+`tests/split/test_split_engine.py:739` changed in memory only for Python 3.11 compatibility.
+The pack/vocabulary tests had 13 passes and one skip.
+
 The sm_70-only production `dflash2.cu` object built. CUDA 12.8 `cuobjdump -sass` shows
 DP4A instructions and no HMMA, IMMA, LDGSTS or LDSM. The production implementation therefore
 needs no PTX replacement. Control now permits sm_70 for an explicit DFlash2 launch.
