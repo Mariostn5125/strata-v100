@@ -87,4 +87,17 @@ No service changes. Logs, configs and token IDs stay in that private directory.
   `think` but the script disables thinking tags for every workload. The greedy train prompt opens
   the thinking tag. The speed and equality checks answer different questions.
 
+At 22:01 UTC on 2026-12-13 the GPU window was still closed. No CUDA run had started.
+The CPU-only queue in `./cfg/sweep.py` waits for the marker before each
+run and retries after a revoked window. It records progress in `./work.txt`
+and `./cfg/sweep.log`. After the first greedy comparison, it writes results
+below and refreshes the patch. A mismatch stops the queue for review.
+
+The planned sweep holds confidence at 0.35 across widths 4–8, checks 0.20 and 0.50 at width 6,
+and compares the BF16 selector at width 6 and 0.35. The script runs the requested benchmark
+unchanged and reads suffix counts from the corresponding engine log. The private server sets
+`STRATA_KEEP_LEFTOVERS=1` and `STRATA_OOMD_ROOM=0`. It uses a separate home and log directory.
+The benchmark JSONL is `results.jsonl`. A launch config is conditional on
+a speed win and a successful greedy check of the selected configuration.
+
 No GPU measurements yet.
