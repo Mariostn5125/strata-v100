@@ -78,7 +78,7 @@ class Qwen4Dflash2PinAndOfferTests(unittest.TestCase):
                 model,
             )
 
-    def test_offered_only_on_nvidia_sm75_plus_with_capable_engine(self) -> None:
+    def test_offered_on_cuda_sm70_plus_and_sycl_with_capable_engine(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             q4_new = _write_fake_q4lite_exe(root / "new_q4", with_dflash2=True)
@@ -92,7 +92,7 @@ class Qwen4Dflash2PinAndOfferTests(unittest.TestCase):
             gguf_new = _write_fake_gguf_exe(root / "new_gguf", with_qwen4_df2=True)
             gguf_old = _write_fake_gguf_exe(root / "old_gguf", with_qwen4_df2=False)
 
-            for arch in ("sm_75", "sm_86", "sm_89", "sm_90", "sm_120", "sm_121"):
+            for arch in ("sm_70", "7.0", "sm_75", "sm_86", "sm_89", "sm_90", "sm_120", "sm_121"):
                 sup_s = drafting.qwen4_hardware_support("cuda", [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True)
                 sup_g = drafting.qwen4_hardware_support("cuda", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False)
                 self.assertTrue(sup_s.can_run, arch)
@@ -110,8 +110,8 @@ class Qwen4Dflash2PinAndOfferTests(unittest.TestCase):
                 self.assertFalse(drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-compact", engine=q4_old, strata_tier=True).can_run, arch)
                 self.assertFalse(drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_old, strata_tier=False).can_run, arch)
 
-            # Pre-Turing NVIDIA (V100 sm_70) and AMD/Metal backends are never offered
-            for be, arch in (("cuda", "sm_70"), ("cuda", "sm_61"), ("hip", "gfx1100"), ("hip", "gfx1201"), ("hip", "gfx1151"), ("metal", "apple")):
+            # Pre-Volta NVIDIA and AMD/Metal backends are never offered
+            for be, arch in (("cuda", "sm_61"), ("hip", "gfx1100"), ("hip", "gfx1201"), ("hip", "gfx1151"), ("metal", "apple")):
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True).can_run, (be, arch))
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False).can_run, (be, arch))
                 self.assertFalse(qwen4_family.dflash2_ready("Compact", be, [arch]), (be, arch))
@@ -344,6 +344,17 @@ class Qwen4Dflash2ServerArgvTests(unittest.TestCase):
             self.assertEqual(argv_g[argv_g.index("--spec") + 1], "6")
             self.assertEqual(argv_g[argv_g.index("--draft-conf") + 1], "0.35")
             self.assertEqual(argv_g[argv_g.index("--batch") + 1], "4")
+
+            # Volta uses the same pack and block-input taps in the single-slot GGUF server.
+            with (
+                mock.patch.object(drafting, "hardware_for", return_value=("cuda", ["sm_70"])),
+                mock.patch.object(server, "drafting_vram_mib", return_value=32768.0),
+            ):
+                volta = server.engine_args({**cfg_gguf, "parallel": 1}, str(gguf_exe), announce=False)
+            self.assertNotIn("--mtp", volta)
+            for flag, value in (("--draft", "dflash2"), ("--draft-model", str(pack_df2)),
+                                ("--draft-tap", "block-input"), ("--draft-fallback", "none")):
+                self.assertEqual(volta[volta.index(flag) + 1], value)
 
             # Missing pack falls back cleanly to MTP on both engines
             pack_df2.unlink()
