@@ -4,7 +4,7 @@
 //
 // Random float matrices are quantized to ggml Q4_0 blocks on the CPU (the reference of tools/dflash2_pack.py quant_q4_0), tiled on the device, and multiplied by
 // random planar-int8 activations (df2_quant_rows).  The reference reads the same blocks and the same activation codes back and sums per block in integers,
-// so the only difference to the kernel is the float order of the sum over blocks.  Shapes: the drafter's (n_in 2560, 4096, 7680, 12800), one, two and three
+// so the only difference to the kernel is the float order of the sum over blocks.  Shapes: Flash-Next and Qwen4, one, two and three
 // matrices to a launch, 1..8 columns.  Exit 0 when every output is within 2e-5 of the largest value (relative), 1 otherwise.
 #include "strata/kernels/dflash2.hpp"
 
@@ -86,7 +86,9 @@ struct Case { int n_in; std::vector<int> n_out; };
 int main() {
     std::mt19937 rng(20261031);
     std::normal_distribution<float> nd(0.0f, 0.1f);
-    const Case cases[] = {{2560, {64}}, {2560, {64, 32}}, {2560, {4096, 1024, 1024}}, {4096, {2560}}, {7680, {2560}}, {12800, {2560}}, {2560, {7680, 7680}}, {2560, {16}}};
+    const Case cases[] = {{2560, {64}}, {2560, {64, 32}}, {2560, {4096, 1024, 1024}}, {4096, {2560}}, {7680, {2560}}, {12800, {2560}}, {2560, {7680, 7680}}, {2560, {16}},
+                          {2048, {256}}, {2048, {512}}, {2048, {256, 256}}, {2048, {2048, 256, 256}},
+                          {2048, {2048}}, {2048, {6144, 6144}}, {6144, {2048}}, {10240, {2048}}};
     int bad = 0, total = 0;
     for (const Case& cs : cases) {
         const int n_in = cs.n_in, nb = n_in / 32, nm = (int) cs.n_out.size();
@@ -123,7 +125,7 @@ int main() {
         std::vector<float> xd((size_t) 8 * nb);
         cudaMemcpy(xq.data(), dxq, xq.size(), cudaMemcpyDeviceToHost);
         cudaMemcpy(xd.data(), dxd, xd.size() * 4, cudaMemcpyDeviceToHost);
-        for (int ncols : {1, 2, 3, 5, 8}) {
+        for (int ncols : {1, 2, 3, 4, 5, 6, 7, 8}) {
             strata::kernels::Df2Mat mats[3];
             for (int m = 0; m < nm; ++m) mats[m] = strata::kernels::Df2Mat{dev_w[m], dev_y[m], cs.n_out[m], true};
             strata::kernels::df2_gemm(mats, nm, dxq, dxd, n_in, ncols, nullptr);
