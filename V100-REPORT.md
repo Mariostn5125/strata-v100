@@ -1,0 +1,250 @@
+# the V100 host V100 · Qwen4 Unbound v1.4 Balanced
+
+## Final result · 2026-12-13 19:57 UTC
+
+Use `./build-main-opt/strata-q4-lite`. An identical executable is also in `./build-v100/strata-q4-lite`. The unmodified reference is `build-main-base/strata-q4-lite`. All three build paths are separate from the deployed binaries. The retained code is in `engine/src/q4lite/q4_moe.cu` only. No trial environment switches are needed.
+
+**All 1280 required greedy IDs match unmodified 0.1.79 and shipped 0.1.76.** The two additional long-prompt comparisons match all 512 IDs against unmodified main. First divergence is absent on each prompt. The CLI uses --chunk 8192 but retains the reference's 4096 effective limit. The 8192 implementation failed at zero-based index 13 on the 13615-token prompt and was removed. The standalone host has no --mmap-experts option. All experts fit on the card.
+
+### Paired results in tokens per second
+
+Same V100 session, two pairs per build, four complete bench.py passes per build. Each decode mean covers eight 512-token samples, each prompt mean covers four measurements. Gains use unrounded means. The sampled decode workload varies with MTP acceptance. The first pair alone was inside the approximate 3% noise band for code and story. The pooled means clear the threshold and same-token measurements support the direction. No confidence interval is claimed.
+
+| Workload | Shipped 0.1.76 | Main 0.1.79 | Optimized 0.1.79 | vs main | vs shipped |
+|---|---:|---:|---:|---:|---:|
+| Code | 111.44 | 114.14 | 119.42 | +4.63% | +7.17% |
+| Story | 73.39 | 73.36 | 76.34 | +4.06% | +4.02% |
+| Think | 122.64 | 126.06 | 132.19 | +4.86% | +7.79% |
+| Prompt 3274 | 945.33 | 946.12 | 1696.03 | +79.26% | +79.41% |
+| Prompt 13324 | 883.75 | 883.85 | 1502.78 | +70.03% | +70.05% |
+
+| Second pair | Code | Story | Think | 3274 prompt | 13324 prompt |
+|---|---:|---:|---:|---:|---:|
+| s76check | 110.97 | 73.55 | 122.78 | 945.40 | 883.60 |
+| b79check | 113.50 | 73.22 | 125.75 | 946.20 | 884.30 |
+| t79final | 120.80 | 77.45 | 130.95 | 1697.00 | 1503.30 |
+
+The retained combination (MSQV) specializes FP32 routed expert GEMV, uses a single synchronous weight stage, converts S8 weights only as needed for packed prompt GEMM, and scales CUDA 12.8 sm_70 WMMA accumulators directly in registers. Code from 7a5196ecf and the final engine tree are identical. The archived MSQV build and the rebuild have different binary hashes. Both independently passed all seven prompts. The exact final binary SHA256 is `f576e45da8b6b96da95932217fbc82a2fbb9c76d85c8d8b237ff17359321153d`.
+
+### Reproduction and remaining work
+
+Build from the branch using the baseline commands below with build-main-opt as the output directory. Reserve build-main-base for the original revision only. Use ./cfg/t79final.json as the launch configuration on the test port. Both speed sets used bench.py and results.jsonl. For a CPU-only summary run the following in ./cfg.
+
+```sh
+python3 means.py b79speed,b79check s76speed,s76check t79msqv,t79final
+python3 compare.py b79speed s76speed t79m t79s t79q t79v t79sq t79msq t79msqv
+```
+
+Raw token arrays, prompts, launch copies, per-run logs, timing summaries, the layout probe and two Nsight traces are under ./cfg. Compare b79.ids.json, s76.ids.json and t79final.ids.json, plus longbase.ids.json and longfinal.ids.json. The GPU request file was removed after the servers stopped and port 8097 closed. The production service and $MODELS were left untouched.
+
+Future work should isolate whether the early 8K difference originates in target chunking or draft slicing. Recheck the fragment mapping before changing the architecture or CUDA version guard. Further decode work could target the remaining raw S8 GDN and shared expert projections while preserving the original reduction order. Only the V100 host, the specified model and single-slot configuration were measured. The sections below are the chronological trial record, including discarded experiments.
+
+## Experiment log
+
+Retargeted 2026-12-13 18:44 UTC. Branch `v100-opt-main` starts at `68d642db54d4e41054f74ff09d9d173dbcaa446d` (origin/main, engine/CMakeLists.txt 0.1.79). The previous branch remains at `7263a7cc5`, tagged `v100-opt-0174`. Its Git merge base with this checkout is `067c61cde`. The old patch is archived under ./cfg/v100-opt-0174.patch. No earlier model numbers enter this comparison.
+
+## Build and evaluation
+
+The model README calls for the standalone `strata-q4-lite`. The baseline uses the CUDA 12 release recipe with only architecture 70. This project sets CMAKE_CUDA_ARCHITECTURES from Q4LITE_CUDA_ARCH. The optional Q4LITE_BW_Q4 is off in the CUDA 12 package and here.
+
+```sh
+cd .
+export PATH=/usr/local/cuda-12.8/bin:$PATH
+export CUDA_VISIBLE_DEVICES=""
+cm=terminal/.venv/lib/python3.13/site-packages/cmake/data/bin/cmake
+nice -n 19 "$cm" -G Ninja -S engine/src/q4lite -B build-main-base \
+  -DCMAKE_BUILD_TYPE=Release -DQ4LITE_CUDA_ARCH=70 -DCMAKE_CUDA_ARCHITECTURES=70 \
+  -DQ4LITE_VENDORED_ZSTD=ON -DCMAKE_CXX_FLAGS=-DSTRATA_GGUF_MAIN_DISABLED=1 \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.8/bin/nvcc -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+nice -n 19 "$cm" --build build-main-base --target strata-q4-lite -j2
+```
+
+Use $MODELS/unbound14-strata with --model Qwen4-35B-A3B-Unbound-Balanced.strata, --mtp Qwen4-35B-A3B-Unbound-MTP.strata, --ple-gguf Qwen4-35B-A3B-PLE-Q4.gguf, --spec 3 --kv int8 --max-ctx 32768 --chunk 8192. The stock CLI clamps this to 4096. No --mmap-experts in this engine. Its loader manages GPU slabs and the other tiers. Config copies and logs live under ./cfg, localhost port 8097. Keep /run/gpu-wanted until done. Require both the Balanced completion marker and /run/gpu-ok before running.
+
+Compare raw greedy token IDs against the unmodified main build at temperature zero (Python, story, probability, JSON lines, geology, 256 tokens each). Report the first zero-based difference against it, including for shipped 0.1.76. Reject early differences (<64). Run bench.py twice per arm with results.jsonl in the same session. Only retain correct gains beyond the ~3% noise band.
+
+## Port review from source
+
+The new host links q4lite and ling32 kernels and a subset of shared attention and GDN sources. It omits program/generate.cpp, iq_kernels.cu and native_mmvq.cu. None of the four GGUF patches can run here verbatim.
+
+| 0.1.74 experiment | Decision on main |
+|---|---|
+| Avoid borrowed expert slots | Drop the old fix. The standalone host allocates its own prompt buffers and plans resident slabs separately. Review the 4096 clamp since q4_attn.cu now slices norm and RoPE at 65535 rows. |
+| Q8_0 head packing | Drop duplicate packing. S8_K already supports packed int8 values and FP32 group scales. Adapt the warp idea to q4_gemv.cu for the target head and the MTP vocabulary prefix. Preserve the FP32 activations and split order. |
+| Q4_K decode dots | Replace the GGUF-specific math. The S_K per-pair path in q4_moe.cu dispatches up to eight codes, with a generic runtime K and two rows per warp. Investigate specializing the 2048 / 512 shape. |
+| Q4_K MMA minimum | Drop the minimum correction. These formats already use the Volta WMMA path in ling32_dev.cuh. Improve the work per tile without changing the order of the high and low terms. |
+
+q4_engine.cu selects tensor cores for dense batches from 32 tokens, grouped experts for large prompts and FP32 activation dots for small windows. CUDA graphs already cover MTP and verify windows. sm_70 skips the newer int8 tensor-core route and programmatic dependent launches. QSA prompt attention includes the dedicated sm_70 kernels. Verify the actual dispatch on the GPU before attributing time.
+
+## Offline port checks
+
+Before touching the baseline tree, staged the proposed source edits in ./cfg/ports. The CPU check ./cfg/check-values.py simulated byte permutation on all four byte positions. All 1024 signed S8 values and 496 unsigned S2 through S6 cases matched the original float values, including all half-unit offsets. The subsequent multiply and sum order must still pass the GPU token checks.
+
+The original 4096 limit remains for the reference. Although norm_rope_rows slices long prompts, moe_gu and moe_dn still have a fallback with N times top_k in grid.y. At 8192 × 8 this reaches 65536. A chunk experiment needs to handle that fallback and check memory residency. In particular build_packed_s8 may be skipped if any experts live on the host. A change to chunk size that removes packed heads can also change the MTP vocabulary path.
+
+## Trial H · packed vocabulary head
+
+Unmodified build completed at 18:55 UTC with no engine source difference from 68d642db5. Baseline SHA256 is 2554580f1eeb76f63951eef77c7ad1672adf0775eeec525096dbe064bf4b4084 at build-main-base/strata-q4-lite. Do not rebuild it from the modified tree.
+
+STRATA_V100_HEAD=1 selects one warp per row for packed S8_K with K=2048, at least 32768 rows and 1–4 tokens. Load eight signed weights via uint2 and eight FP32 activations via two float4 loads. Form signed float values by byte permutation. Hold the even and odd superblock sums separately through the XOR reduction, then add them in the same order as the stock two-warp version. Removes a shared array and block barrier. DP4A remains off because quantizing activations changes this calculation. GPU validation pending.
+
+## Trial M · routed decode and verify
+
+STRATA_V100_MOE=1 selects the 2048 × 512, top-8 specialization for up to 16 tokens, FP32 inputs and default table mode. Keep the two rows per warp and FP32 FMA order, fold the matrix strides, loop limits and token indexing, and unpack four unsigned weights simultaneously with an exact factor of two before inserting each byte into a float with a half-unit ULP. Other shapes and activation types take the existing paths. GPU validation pending.
+
+H/M built successfully at 19:05 UTC (same recipe as baseline, build-main-opt). Saved ./cfg/hm/strata-q4-lite with SHA256 947cecfbc01907744cef0cd4870477eb9c33bb079bfeb04445848a014419d62d. Use one switch at a time. Offline cuobjdump -res-usage on sm_70 reports 48 → 32 registers for the one-token head and 72 → 52 for four tokens. Routed gate/up goes from 79 → 56 registers, down from 79 → 44. All have zero local and stack bytes. This is a compilation result only.
+
+## Trial S · prompt staging
+
+On sm_70 the shared-memory copy is synchronous. Stage just the current superblock after the preceding group's final block barrier. Preserve the high/low FP16 WMMA sequence and FP32 group scaling. For 64 tokens and mode 0, the S4 shared allocation falls from 50944 to 41984 bytes, S5 from 55040 to 44032 and S6 from 59136 to 46080. Each fits twice into 96 KiB, subject to the other occupancy limits. Use this build with H and M disabled for the isolated staging test. GPU validation pending.
+
+Trial S built at 19:10 UTC. Saved the binary as ./cfg/stage/strata-q4-lite (SHA256 32265f9a781a9961d277f2e3633a99f69480c5701a3df743271c36f01e9cdf98). Restored the two-stage source for an independent chunk test. Commit 07ccb42fb contains the single-stage diff.
+
+## Trial C · longer target chunks, bounded draft scratch
+
+STRATA_V100_CHUNK=1 allows an explicit chunk up to 8192 for single-slot sm_70 MTP serving. The QSA wrapper already splits the excessive row count. Split the fallback expert grid across y and z when N × top_k exceeds 65535. Keep the 8192 target workspace and graph allowance, process draft prompt rows in 1024-token slices carrying the same KV, request a draft only from the last slice. The existing estimate of 0.4323 MiB per draft row saves about 3098 MiB of reserve against naive 8192. Check startup for actual experts and packed S8 residency, check long prompts for changed logits. This is separate from the single-stage WMMA trial.
+
+## GPU session starting 19:16 UTC
+
+C built at 19:15 UTC (9e58daf640182b85123273090cda6678821628c4f496d8669122da45ea4a59d4, ./cfg/chunk). Both permission and completion files present before server launch. Terminal needs vocab.json, merges.txt and token_type.json. Converted the supplied v1.4 HF tokenizer with terminal/tools/strata_tokenizer.extract_hf(pre="qwen35"), following terminal/setup.py, to ./cfg/tokenizer. Set STRATA_KEEP_LEFTOVERS=1 for all servers. Baseline log b79.engine.log confirms spec 3, 32768, int8 and requested chunk 8192 clamped to 4096. All 10240 experts resident (18.2 GiB), 1.44 GiB of packed S8 copies, 1836 MiB draft scratch + KV. Balanced expert directory counts by gate/up and down code are 4320 S4/S5, 2400 S3/S4, 1680 S6/S6, 1120 S5/S6 and 720 S6/S8.
+
+The five prompts have 53, 61, 52, 55 and 52 input IDs. b79.ids.json and s76.ids.json show 256 output IDs each at temperature 0, with no differences for any prompt. Shipped BUILD.json reports 0.1.76, CUDA 12.9, sm_70 included. All test binaries use the same server and copied configs on 127.0.0.1:8097.
+
+### Nsight Systems 2024.6.2
+
+./cfg/pro.nsys-rep, pro.sqlite, group.py. CUDA graph node tracing with NVTX at request, first emitted token and end. Times below are summed GPU kernel microseconds per token including concurrent kernels. The first interval includes the first generated token. Trace overhead makes these unsuitable for comparing throughput.
+
+| Story after first token (95) | µs/t | 4313-token prompt to first | µs/t |
+|---|---:|---|---:|
+| k_gemv routed FP32 | 3042 | k_tc_dense S8 | 546 |
+| gemv_sk_kernel | 1366 | k_tc grouped | 304 |
+| k_s8_split trunk | 1077 | gdn_chunk_wmma_kernel | 92 |
+| k_s8_split head | 867 | gemv_f32_rows_kernel | 52 |
+| k_hc_up_mix_n | 755 | prompt_attn_v70_kernel | 40 |
+| gemv_f32_kernel | 673 | k_grouped tail | 24 |
+| gemv2_swiglu_kernel | 527 | k_split_act | 16 |
+| All kernels | 11454 | All kernels | 1151 |
+
+Head rows identified by grid.x ≥ 16384, including 124160 and 32768 for full and draft heads. The routed GEMV accounts for 26.6% of decode time by kernel sum. Dense and grouped WMMA account for 73.9% of prompt time. This also motivates trying the existing STRATA_Q4_PACK_S8=1 switch (P) which sends dense prefill through k_tc_dense_p without the raw weight stages and changes which trunk tensors use packed decode.
+
+## Throughput and decisions
+
+Groups are means in tokens per second. Each arm uses two complete bench.py passes, each of which runs two 512-token generations per decode case and one measurement at each prompt length. Each speed server runs with the unmodified generator (the greedy logger restores the original function after five prompts). Exact per-run data in results.jsonl.
+
+| Arm | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index, code / story / math / data / text |
+|---|---:|---:|---:|---:|---:|---|
+| b79speed main | 114.8 | 73.5 | 126.4 | 946.0 | 883.4 | reference |
+| s76speed shipped | 111.9 | 73.2 | 122.5 | 945.2 | 883.9 | all identical |
+
+Trial C is archived at c8b632b2b and its binary remains under ./cfg/chunk. Restore H/M source before preparing another independent prompt test.
+
+## Trial V · register scaling in Volta WMMA
+
+A tiny device probe (./cfg/layout.cu) initialized all accumulator slots and stored the 16 × 16 fragment on the V100 host with CUDA 12.8. The 256 coordinates all matched the mapping in q4_moe.cu. In dense and grouped GEMM, assign the scale rows and columns according to this layout, read the floats from the accumulator directly and scatter once at the end. This removes a per-group shared tile round trip and warp barriers. Limit the mapping to CUDA 12.8 sm_70 because it relies on the implementation layout. No change to MMA or scale accumulation order. Validate independently.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index, code / story / math / data / text |
+|---|---:|---:|---:|---:|---:|---|
+| t79p existing in-place packing | 116.5 | 75.6 | 134.3 | 1378.5 | 1270.7 | 223 / 95 / same / same / 68 |
+| t79m fixed MoE | 119.8 | 76.3 | 136.1 | 942.3 | 882.6 | all identical |
+
+P clears token 64 but changes three samples and only improves code/story by 1.5% and 2.8%. Its 45.7% and 43.8% prompt gains motivate reusing packed data solely in prompt GEMM while preserving all decode reductions. M improves code by 4.36%, story by 3.84%, think by 7.72% over main, with both prompt means within 0.5%. Keep M for the combined run.
+
+V saved at ./cfg/vreg/strata-q4-lite (SHA256 b2643beaf98531f9eaedec498d1985ec653c13b9c11704bdd68398c1fd6ba2a0). Restore the standard fragment layout for the independent packing trial.
+
+## Trial Q · packed prompts with baseline decode
+
+On sm_70 send S8 dense GEMM to the existing packed WMMA implementation. Reuse any packed copy. For raw-only matrices in prompts of 512 or more tokens, repack into the per-stream workspace at each call and fall back to raw WMMA if memory is short. Release the workspace with the other prefill buffers. This avoids changing the decode dispatch or keeping extra copies of all model weights. No change to the GDN, shared expert or other GEMV reductions.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index |
+|---|---:|---:|---:|---:|---:|---|
+| t79s single stage | 113.7 | 73.5 | 128.0 | 1052.2 | 979.5 | all identical |
+| t79h one-warp head | 114.2 | 73.4 | 123.7 | 944.0 | 884.3 | all identical |
+
+S improved prompt speed by 11.22% and 10.87%. H was flat to slower across workloads despite the register savings. Removed H. Q built with SHA256 682db642ccf9f7f4a69a8a439793ce6c807cb8ebe453743b3bb95382cd661d68, saved in ./cfg/prompt.
+
+### SQ
+
+Combine single-stage raw WMMA with packed prompts. Compare directly against Q to measure the incremental benefit on the grouped experts after dense GEMM no longer uses the raw kernels.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index |
+|---|---:|---:|---:|---:|---:|---|
+| t79c inactive 8K guard | 113.7 | 71.9 | 122.0 | 945.5 | 883.0 | all identical |
+| t79q prompt-only packing | 116.5 | 75.1 | 127.0 | 1370.7 | 1259.5 | all identical |
+
+Q retained nearly all the in-place packing benefit (+44.88% and +42.57%) with no greedy differences. SQ saved in ./cfg/sq/strata-q4-lite at 125c545dd.
+
+### C2
+
+The t79c log still says clamped to 4096. bw::device_profile returns kOff when Q4LITE_BW_Q4 is disabled in this build. Exclude C as an 8192 result. Restore its isolated source for C2 and query cudaDevAttrComputeCapabilityMajor and Minor directly. Verify both MTP slices and the actual prompt chunk in the logs.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index |
+|---|---:|---:|---:|---:|---:|---|
+| t79v register WMMA | 115.2 | 75.1 | 127.3 | 998.8 | 928.3 | all identical |
+| t79sq staged + packed | 113.4 | 73.0 | 129.2 | 1593.0 | 1425.6 | all identical |
+
+SQ delivered +68.38% and +61.38% prompt speed over main. Versus Q the stage cut still adds 16.2% and 13.2%. V alone added 5.58% and 5.08%. Save C2 as ./cfg/chunk2/strata-q4-lite and restore SQ for combination testing. MSQ uses the SQ binary with STRATA_V100_MOE=1.
+
+### MSQV
+
+Test the complete sm_70 combination with M enabled automatically for the supported shape. Compare the incremental register-layout optimization against MSQ. Upstream hardware and unsupported shape dispatch are unchanged.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index |
+|---|---:|---:|---:|---:|---:|---|
+| t79c2 actual 8192 | 113.5 | 74.6 | 129.6 | 946.0 | 942.9 | all identical |
+
+C2 logged 8192 of 13324 tokens at the first prefill boundary, all 10240 experts resident, 1.44 GiB of packed copies and 506 MiB of MTP scratch + KV. Both long-prompt measurements were 942.9 (+6.74%). This justifies testing C2 together with the kernel changes.
+
+### Full combination
+
+Integrate C2 on top of MSQV (7a5196ecf). Use the explicit --chunk 8192 request instead of a trial environment flag. The larger chunk applies only on sm_70 in single-slot MTP serve mode. The draft slice stays at 1024. This candidate needs no trial environment variables.
+
+| Trial | Code | Story | Think | 3274 prompt | 13324 prompt | First differing output index |
+|---|---:|---:|---:|---:|---:|---|
+| t79msq fixed experts + SQ | 121.0 | 77.6 | 131.4 | 1591.9 | 1425.3 | all identical |
+| t79msqv with register scaling | 118.1 | 75.2 | 133.4 | 1695.1 | 1502.2 | all identical |
+
+Adding V to MSQ improves both prompt means another 6.5% and 5.4%. In this first MSQV speed pair, code and story are only 2.85% and 2.35% above main. M's independent result and MSQ both exceeded 3% on both workloads. Recheck with a second full set of paired references and report all measurements.
+
+### Long-context rejection
+
+As an additional check, ./cfg/long.py prepends 120 and 510 shipment records to the story, for 3165 and 13615 input IDs. Greedy generation is 256 tokens each. Compared raw IDs against longbase. The official short checks do not exercise an 8192 boundary.
+
+| Variant | 3165 input | 13615 input |
+|---|---|---|
+| C2, only chunk changes | identical | first difference 13 |
+| full, MSQV + C2 | identical | first difference 13 |
+| MSQV, stock clamp | identical | identical |
+
+Reject C2 and the full 8K combination. Stopped the full combination at this correctness failure. No speed claim for it. Restored MSQV, which takes --chunk 8192 and honors the same 4096 limit as the two reference engines. No change to CLI, MTP scheduling, attention, KV, graph settings or model files survives.
+
+## Repeat profile and verification
+
+Nsight proopt.nsys-rep used the same requests, markers and graph-node tracing as pro.nsys-rep. The story trace shows 1722 four-token calls per projection in both versions. The actual specialized kernel ran. Long prefill now spends more time on grouped experts than dense GEMM.
+
+| GPU kernel sum, µs/token | Main | MSQV |
+|---|---:|---:|
+| Story routed GEMV | 3042.4 | 2573.7 |
+| Story full + draft heads | 867.3 | 866.8 |
+| Story all kernels | 11453.9 | 11017.9 |
+| Prompt dense GEMM (packed + raw) | 545.8 | 187.1 |
+| Prompt grouped WMMA | 304.4 | 192.1 |
+| Prompt attention | 40.0 | 40.1 |
+| Prompt all kernels | 1150.7 | 687.5 |
+
+The fixed greedy server logs for b79 and t79msqv also give a same-token sanity check. Code 123.7 → 131.0 tok/s, story 78.0 → 82.6, probability 119.6 → 125.6, JSON 125.1 → 132.2, geology 86.7 → 91.4. These use 256 tokens and are separate from the 512-token sampled bench.py results.
+
+# GGUF v1.4 · main strata program on the V100 host
+
+New job 2026-12-13, branch v100-strata-main from origin/main 68d642db54d4e41054f74ff09d9d173dbcaa446d (engine 0.1.79). The preceding standalone section is preserved from v100-opt-main. It is a different engine and model format. The GGUF baseline starts with unmodified engine sources. The previous patch is saved at ./cfg/v100-opt-main.patch.
+
+## CPU preparation
+
+Build with ./cfg/gguf/build.sh build-strata-base. It targets strata with CUDA 12.8 sm_70, q4_lite geometry, Release, portable, native experts and Q6K support, tests off, CUDA_VISIBLE_DEVICES empty, nice 19 and two Ninja jobs. Retain the baseline for greedy token and speed comparisons. The production 0.1.74 binary and service on 8091 are untouched.
+
+Inputs are downloading into $MODELS/unbound14-gguf. Before conversion require DL_DONE and verify all three SHA256SUMS.txt entries, including shard 2 from unbound-q4km. The only new model directory is $MODELS/unbound14-pack. A full production-equivalent runtime needs about 22.53 GB including the 21.23 GB trunk, 0.78 GB pack and 0.52 GB draft. Native expert offsets point into trunk40.gguf. Do not duplicate experts or PLE. Plan to run the repository's make_profile.py --no-base --n-layer 40 --n-expert 256, qwen4_split_gguf.py, iq_pack.py --compat-bf16 and qwen4_mtp_rt.py --experts iq4_nl. Conversion and integrity driver in ./cfg/gguf/prepare.py.
+
+## Port audit
+
+The GGUF build links native_mmvq.cu, iq_kernels.cu and prefill/gemm.cu. No q4lite S8_K packed GEMM is on its path. The Q4_K routed decode uses native_gu_fused_kernel and native_down_lds_kernel with fused mode 8 under the sm_70 defaults. New upstream PDL dispatch, 512-thread variants and additional subwarp modes invalidate the older gate/up and down patch. Port the 2048 / 512 specialization to the actual CUDA launch path. Check which kernels run in a graph trace.
+
+i8h_volta.cuh already scales tensor-core results in registers via mma.sync.m8n8k4. Its tile excludes Q4_K because of the per-32 minimum. Test adding the missing correction in the same order as the dp4a path. Dense prompt packing must preserve GGUF quantization and BLAS order. The standard CUDA readout already has opt-in Q8_0 plane packing. For fully resident experts also test private prompt scratch to avoid evicting and refilling slots.
