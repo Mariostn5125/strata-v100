@@ -262,3 +262,5 @@ Trial STRATA_V100_MOE on sm_70 only, off by default. Bit 1 specializes the fused
 Trial STRATA_V100_Q4_MMA=1 extends tile 5 to Q4_K pairs. Stage one scaled activation sum per group of 32 using dp4a, then apply the same minimum correction FMA after each scaled dot product. The tile already scales in registers. Automatic threshold is 160 entries per expert. Test long prompts separately. Off by default.
 
 Trial STRATA_V100_HEAD=1 repacks the 2048 × 248320 Q8_0 head in split planes. Loads aligned int2 pairs and reproduces the four warp partial sums per lane for one to five columns. The head is shared by the trunk and drafter. Off by default.
+
+Candidate build-strata-opt/strata linked with the three trials, SHA-256 a20c685fc4fa9ed010a425ce31bacf469f7ca91523c53e03d0824cef3c44f543. The packed head is deregistered before any host spill. Offline cuobjdump on the sm_70 objects shows 32 registers for the 1/4-column head, 64 for fused gate/up, 56 for down, 119 for either Q4_K MMA projection and no local memory or stack allocation for those kernels. This establishes compilation only. At 21:20 UTC the download was about 2.6 GB into shard 1. No GPU measurements yet.
