@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -199,6 +200,34 @@ def write_iq1s_fixture(path: Path, rng: np.random.Generator) -> dict[str, np.nda
     w.write_tensors_to_file()
     w.close()
     return {k: v[0] for k, v in vals.items()}
+
+
+class UniformQ4K(unittest.TestCase):
+    def test_bad_rows_and_types_rejected_before_loading_library(self):
+        q = gguf.GGMLQuantizationType
+        for kind, width in [(q.Q6_K, 209), (q.Q8_0, 34), (q.IQ1_S, 50)]:
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                SPLIT.uniform_q4_k(np.zeros((1, 2, width), dtype=np.uint8), kind, "missing")
+
+    @unittest.skipUnless(os.getenv("GGML_BASE_LIB"), "set GGML_BASE_LIB to the CPU libggml-base for the conversion test")
+    def test_uniform_rows(self):
+        rng = np.random.default_rng(42)
+        q = gguf.GGMLQuantizationType
+        for kind, width in [(q.Q6_K, 210), (q.Q8_0, 272)]:
+            with self.subTest(kind=kind):
+                data = rng.integers(0, 256, size=(2, 3, 2 * width), dtype=np.uint8)
+                # Unit FP16 scales in every block, with bounded signed Q6_K scales.
+                if kind == q.Q6_K:
+                    blocks = data.reshape(-1, 210)
+                    blocks[:, 192:208] = 2
+                    blocks[:, -2:] = [0, 60]
+                else:
+                    data.reshape(-1, 34)[:, :2] = [0, 60]
+                result = SPLIT.uniform_q4_k(data, kind, os.environ["GGML_BASE_LIB"])
+                self.assertEqual(result.shape, (2, 3, 288))
+                expected = SQ.dequantize(data, kind)
+                actual = SQ.dequantize(result, q.Q4_K)
+                self.assertLess(np.linalg.norm(expected - actual), .10 * np.linalg.norm(expected))
 
 
 class TrunkViewIq1s(unittest.TestCase):
