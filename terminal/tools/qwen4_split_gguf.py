@@ -13,6 +13,8 @@ alone, with those tensors apart.  This tool writes one GGUF that is exactly that
     source rows, not a re-quantization.
   * `blk.<trunk>.*` (the MTP block) and `per_layer_token_embd.weight` (the 20B n-gram table) are left out: the
     former is a separate drafter, the latter is read from the original file with `--ple-gguf`.
+  * with `--uniform-q4-k LIBGGML_BASE`, the Q6_K and Q8_0 routed experts are requantized to Q4_K.
+    This changes model weights. Use only to reproduce a uniform expert pack. Existing Q4_K is copied.
   * with `--iq1s-as-iq1m`, a routed-expert tensor (`blk.N.ffn_{gate,up,down}_exps.weight`) stored as IQ1_S is
     written as IQ1_M, which dequantizes to the same float32 values, bit for bit.  ISTA-DASLab's GSQ-RCO IQ2_S file
     keeps the gate/up experts of layers 1, 4 and 5 in IQ1_S; an engine build without IQ1_S expert kernels refuses
@@ -126,11 +128,47 @@ def iq1s_tensor_to_iq1m(data: np.ndarray, chunk_blocks: int = 1 << 16) -> np.nda
     return out.reshape(*data.shape[:-1], data.shape[-1] // IQ1_S_BYTES * IQ1_M_BYTES)
 
 
+def uniform_q4_k(data: np.ndarray, kind, lib_path: str) -> np.ndarray:
+    """Lossy production conversion for GGUFs with unequal gate and up types.
+
+    Use the same CPU reference routines as llama-quantize without writing a
+    second, full-size intermediate GGUF. Only one expert needs FP32 scratch.
+    """
+    import ctypes as c
+
+    formats = {gguf.GGMLQuantizationType.Q6_K: ("dequantize_row_q6_K", 210),
+               gguf.GGMLQuantizationType.Q8_0: ("dequantize_row_q8_0", 8 * 34)}
+    if kind not in formats or data.dtype != np.uint8 or data.ndim != 3 or not data.flags.c_contiguous:
+        raise ValueError(f"expected a contiguous Q6_K or Q8_0 expert tensor, got {kind} {data.shape}")
+    name, block_bytes = formats[kind]
+    experts, rows, row_bytes = data.shape
+    blocks, remainder = divmod(row_bytes, block_bytes)
+    if remainder or min(experts, rows, blocks) <= 0:
+        raise ValueError("the expert rows need whole 256-value blocks")
+    lib = c.CDLL(str(Path(lib_path).resolve(strict=True)))
+    decode = getattr(lib, name)
+    decode.argtypes = [c.c_void_p, c.c_void_p, c.c_int64]
+    decode.restype = None
+    encode = lib.quantize_q4_K
+    encode.argtypes = [c.c_void_p, c.c_void_p, c.c_int64, c.c_int64, c.c_void_p]
+    encode.restype = c.c_size_t
+    out = np.empty((experts, rows, blocks * 144), dtype=np.uint8)
+    work = np.empty((rows, blocks * 256), dtype=np.float32)
+    for src, dst in zip(data, out):
+        decode(src.ctypes.data, work.ctypes.data, work.size)
+        if encode(work.ctypes.data, dst.ctypes.data, rows, work.shape[1], None) != dst.nbytes:
+            raise ValueError("unexpected Q4_K output length")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gguf", required=True, help="the model's shard 1")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--iq1s-as-iq1m", action="store_true",
+    modes = ap.add_mutually_exclusive_group()
+    modes.add_argument("--uniform-q4-k", metavar="LIBGGML_BASE",
+                       help="lossy conversion of Q6_K and Q8_0 routed experts to Q4_K with a trusted CPU libggml-base")
+    modes.add_argument("--iq1s-as-iq1m", action="store_true",
                     help="write IQ1_S routed-expert tensors as IQ1_M with the same values (for engine builds without IQ1_S expert kernels)")
     a = ap.parse_args()
     src = Path(a.gguf)
@@ -184,6 +222,11 @@ def main() -> int:
                 part = np.ascontiguousarray(flat[r0 * row_bytes:r1 * row_bytes]).reshape(r1 - r0, row_bytes)
                 w.add_tensor(name, part, raw_dtype=t.tensor_type)
                 written += 1
+        elif a.uniform_q4_k and ROUTED_EXPERTS.match(t.name) and t.tensor_type != gguf.GGMLQuantizationType.Q4_K:
+            converted = uniform_q4_k(data, t.tensor_type, a.uniform_q4_k)
+            w.add_tensor(t.name, converted, raw_dtype=gguf.GGMLQuantizationType.Q4_K)
+            written += 1
+            print(f"{t.name}: {t.tensor_type.name} -> Q4_K (lossy, {converted.nbytes} bytes)", flush=True)
         elif t.tensor_type == gguf.GGMLQuantizationType.IQ1_S and ROUTED_EXPERTS.match(t.name) and a.iq1s_as_iq1m:
             w.add_tensor(t.name, iq1s_tensor_to_iq1m(data), raw_dtype=gguf.GGMLQuantizationType.IQ1_M)
             written += 1
