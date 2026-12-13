@@ -34,6 +34,17 @@ FP32 K/V and integer dot products on sm_70. Its BF16 and INT8 MMA paths require 
 guarded at compile time and dispatch. Keeping the FP32 path avoids FP16 conversion of the ring.
 The Qwen4 Control gate and the separate .strata loader require sm_75 in the base revision.
 
+The standalone CUDA 12 build also linked successfully. The loader and the optional device profile
+now admit Volta. On sm_70 the standalone drafter calls the same tiled FP32 attention and planar Q8
+merge as the GGUF engine, using the existing allocation of 17 chunks × 8 rows × 16 heads × 130 floats.
+Later devices keep their original dispatch. No standalone inference has been measured.
+
+```sh
+nice -n 19 cmake -S engine/src/q4lite -B build-lite-v100 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DQ4LITE_CUDA_ARCH=70
+nice -n 19 cmake --build build-lite-v100 --target strata-q4-lite -j2
+```
+
 ## Validation
 
 The `strata` Release build completed with `q4_lite` geometry, sm_70 only and eight verify
