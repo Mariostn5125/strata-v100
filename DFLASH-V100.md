@@ -100,4 +100,24 @@ unchanged and reads suffix counts from the corresponding engine log. The private
 The benchmark JSONL is `results.jsonl`. A launch config is conditional on
 a speed win and a successful greedy check of the selected configuration.
 
+## Kernel experiments prepared before the window
+
+The original short-context attention benchmark passed `ctx + 5000` to a 2,048-key sliding
+window. Every requested length therefore used all 2,047 context keys. The revised benchmark uses
+the requested context, retains wraparound coverage at full length and accepts `q4lite` for causal
+16:2 GQA. The GEMM tool accepts `cols=N` and checks nonuniform weight codes. The CPU-reference
+parity test now also covers the Qwen4 projections and widths 1–8.
+
+The original `strata` binary remains the sweep baseline. Three candidate changes are isolated
+under `build-v100` pending measurement.
+
+- Center each packed Q4 byte before the integer dot product. Adding 120 to 0–15 stays within a byte.
+  Toggling bit 7 then represents −8 through 7 in two's complement. An exhaustive CPU check
+  passed all 65,536 packed four-byte combinations. This avoids summing each activation column for
+  the zero point. For variant 17, static IDP.4A instructions fell from 288 to 192.
+- Reduce across eight activation columns per warp while preserving the original shuffle order.
+- Split 32 attention queries per block into 16 or 8 with the same 128-key chunks and FP32 accumulation.
+  CUDA 12.8 reports 210 registers/thread and 43,040 shared bytes for 32 queries, 168 and 32,288
+  for 16, and 168 and 26,912 for 8. These figures describe resource usage only.
+
 No GPU measurements yet.
