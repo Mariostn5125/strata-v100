@@ -36,4 +36,35 @@ The Qwen4 Control gate and the separate .strata loader require sm_75 in the base
 
 ## Validation
 
-Build in progress. No GPU measurements yet.
+The sm_70-only production `dflash2.cu` object built. CUDA 12.8 `cuobjdump -sass` shows
+DP4A instructions and no HMMA, IMMA, LDGSTS or LDSM. The production implementation therefore
+needs no PTX replacement. Control now permits sm_70 for an explicit DFlash2 launch.
+All seven tests in `test_drafting_qwen4.py` passed, including the new V100 GGUF server arguments.
+Auto remains MTP.
+
+`terminal/tools/dflash2_greedy.py` compares the raw `T` IDs from the persistent engine.
+It checks each response length and proposal counters and rejects a baseline that drafted.
+The comparison passed a synthetic protocol check and caught one deliberately changed ID at index 195.
+The five prompts tokenize to 40, 48, 97, 36 and 35 input tokens respectively.
+
+## the V100 host run plan
+
+Use `./cfg/run.sh` for the private runs. Each starts under
+`flock /run/gpu.lock` with an open window and an empty compute-process query.
+The supervisor watches for the window closing and cleans up its own child PIDs.
+No service changes. Logs, configs and token IDs stay in that private directory.
+
+- `greedy/plain greedy/df6c35` runs deterministic, temperature-zero checks with no lookup,
+  no checkpoint reuse, no MTP and 256 output tokens each. The server requires `--spec 2`
+  even in the plain config. The tested path supplies `--draft-fallback none`.
+- `bench/mtp3 bench/df6c35` starts the two servers sequentially on loopback port 8098.
+  Use the production target settings, including int8 KV, 32K context, 8192 prefill and mmap experts.
+  The selected vocabulary is `terminal/data/draft_vocab_en.bin` (40,525 entries) for the English suite.
+  Config names encode the maximum verify width and confidence in hundredths, e.g. `df6c35` is
+  `--spec 6 --draft-conf 0.35`. The usual selector is Q4_0. The `bf` suffix selects BF16.
+- This is the requested `bench.py` suite. It uses two sampled calls per workload,
+  512 tokens maximum, temperature 0.6, top-p 0.95 and top-k 20. The train problem is named
+  `think` but the script disables thinking tags for every workload. The greedy train prompt opens
+  the thinking tag. The speed and equality checks answer different questions.
+
+No GPU measurements yet.
