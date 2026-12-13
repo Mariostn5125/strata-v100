@@ -24,8 +24,13 @@
 constexpr int I8H_BM = 64;            // entries of a tile
 constexpr int I8H_LDH = 136;          // halves per shared row: 128 + 8 (bank spread)
 constexpr int I8H_RS = 16;            // words per row of the scale records: 4 sub-blocks x {m0, m1, base, 0}
-// formats of the Volta form: the decodes with no per-32 minimum (the minimum formats Q4_K / Q5_K / Q5_1 keep the dp4a kernels)
-__host__ __device__ constexpr bool i8h_type(int t) { return !i8_min_type(t) && (i8_gu_type(t) || i8_d_type(t)); }
+// Q4_K retains the minimum contribution as a second FMA, just as on the dp4a path.
+__host__ __device__ constexpr bool i8h_type(int t) {
+#ifdef STRATA_Q4_OPT
+    if (t == 12) return true;
+#endif
+    return !i8_min_type(t) && (i8_gu_type(t) || i8_d_type(t));
+}
 
 template <int T>
 struct I8HSmem {
@@ -33,7 +38,8 @@ struct I8HSmem {
     static constexpr int SG = i8_sign_type(T) ? 512 : 0;
     static constexpr int SZ_W = 64 * I8H_LDH / 2, SZ_A = I8H_BM * I8H_LDH / 2;          // words
     static constexpr int SZ_R = 64 * I8H_RS, SZ_D = I8H_BM * 4;
-    static constexpr int o_sg = GW, o_w = o_sg + SG, o_a = o_w + SZ_W, o_r = o_a + SZ_A, o_d = o_r + SZ_R, o_src = o_d + SZ_D,
+    static constexpr int o_sg = GW, o_w = o_sg + SG, o_a = o_w + SZ_W, o_r = o_a + SZ_A, o_d = o_r + SZ_R, o_sum = o_d + SZ_D,
+                         o_src = o_sum + (i8_min_type(T) ? SZ_D : 0),
                          total = (o_src + I8H_BM + 3) / 4 * 4;
     static constexpr size_t bytes = (size_t) total * 4;
 };
@@ -70,6 +76,7 @@ i8h_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
     __half* const s_a = (__half*) (smem + SM::o_a);
     uint32_t* const s_r = smem + SM::o_r;
     float* const s_ad = (float*) (smem + SM::o_d);
+    float* const s_sum = (float*) (smem + SM::o_sum);
     int* const s_src = (int*) (smem + SM::o_src);
     const uint32_t* const grid_rd = i8_gg_type(T) ? i8_grid_src<T>() : s_grid;
 
@@ -138,13 +145,20 @@ i8h_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
         uint2* dst = (uint2*) (s_w + wr * I8H_LDH + wp * 32);
 #pragma unroll
         for (int k = 0; k < 8; ++k) dst[k] = i8h_cvt4(q[k]);
-        *(uint4*) (s_r + wr * I8H_RS + wp * 4) = make_uint4((uint32_t) m0, (uint32_t) m1, __float_as_uint(base), 0u);
+        *(uint4*) (s_r + wr * I8H_RS + wp * 4) = make_uint4((uint32_t) m0, (uint32_t) m1, __float_as_uint(base), __float_as_uint(minv));
     };
     auto store_a = [&](const uint32_t (&ar)[9]) {
         uint2* d = (uint2*) (s_a + (tid >> 2) * I8H_LDH + (tid & 3) * 32);
 #pragma unroll
         for (int k = 0; k < 8; ++k) d[k] = i8h_cvt4(ar[1 + k]);
         s_ad[tid] = __uint_as_float(ar[0]);
+        if constexpr (i8_min_type(T)) {
+            // Sum the 32 signed activation codes once per entry, independent of weight row.
+            int sum = 0;
+#pragma unroll
+            for (int k = 1; k < 9; ++k) sum = ggml_cuda_dp4a((int) ar[k], 0x01010101, sum);
+            s_sum[tid] = __uint_as_float(ar[0]) * (float) sum;
+        }
     };
 
     const int lane = tid & 31, warp = tid >> 5;
@@ -215,6 +229,10 @@ i8h_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
                         else if constexpr (i8_unit_scale(T)) t = p0[j][i];
                         else t = p0[j][i] * (float) (int) rc.x;
                         acc[j][i] = fmaf(t, base * ax, acc[j][i]);
+                        if constexpr (i8_min_type(T)) {
+                            const int col = c0 + 16 * j + (i & 4) + (gg & 2) + (i & 1);
+                            acc[j][i] = fmaf(__uint_as_float(rc.w), s_sum[col * 4 + blk], acc[j][i]);
+                        }
                     }
             }
         }

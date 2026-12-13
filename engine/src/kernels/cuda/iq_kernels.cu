@@ -7468,7 +7468,10 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
 #if defined(__HIPCC__)
     const bool h_ok = false;   // (i8h_volta.cuh is CUDA only: i8_volta() is off on HIP)
 #else
-    const bool h_ok = vo.on && i8h_type(L.gu_type) && i8h_type(L.d_type) && L.n_ff % 32 == 0 && L.n_embd % 64 == 0;
+    static const bool q4_mma = i8_env_int("STRATA_V100_Q4_MMA", 0) != 0;
+    const bool q4_pair = L.gu_type == 12 && L.d_type == 12 && L.n_embd == 2048 && L.n_ff == 512;
+    const bool h_ok = vo.on && ((L.gu_type != 12 && L.d_type != 12) || (q4_pair && q4_mma)) &&
+                      i8h_type(L.gu_type) && i8h_type(L.d_type) && L.n_ff % 32 == 0 && L.n_embd % 64 == 0;
 #endif
     if (tm == 5 && !h_ok) tm = 4;
     const bool rdna23_t8 = strata::core::rdna23_active() && b_ok &&
