@@ -675,11 +675,12 @@ bool Q4Dflash2::load(const std::string& pack_path, int device, std::string& err)
         err = "q4_dflash2: cudaGetDeviceProperties failed";
         return false;
     }
-    if (dp.major < 7 || (dp.major == 7 && dp.minor < 5)) {
-        err = "q4_dflash2: requires NVIDIA sm_75 or newer (Turing / RTX 20 series or newer); device is sm_" +
+    if (dp.major < 7) {
+        err = "q4_dflash2: requires NVIDIA sm_70 or newer (Volta or newer); device is sm_" +
               std::to_string(dp.major) + std::to_string(dp.minor);
         return false;
     }
+    volta_ = dp.major == 7 && dp.minor == 0;
     device_ = device;
     if (cudaSetDevice(device_) != cudaSuccess) {
         (void)cudaGetLastError();
@@ -1256,12 +1257,19 @@ bool Q4Dflash2::run_block_dev(const int32_t* d_blk_pos,
             gemm({qp.c_str(), kp.c_str(), vp.c_str()}, {q_, k_, v_}, B, s, xqp_, xdp_);
             K::df2_norm_rope_qk(q_, k_, f32(p + "self_attn.q_norm.weight"), f32(p + "self_attn.k_norm.weight"),
                                 rt_blk_, qn_, kblk_, B, NH_, NKV_, eps_, s);
-            const int n_chunks = (window_ + 8 + K::kDf2Chunk - 1) / K::kDf2Chunk;
-            k_q4_df2_attn_part_gqa<<<dim3(NKV_, n_chunks, (NH_ / NKV_) / 4), 128, 0, s>>>(
-                qn_, kring_[l], vring_[l], kblk_, v_, d_anchor_pos, kRing, window_,
-                NH_, NKV_, causal_attn_, part_, tag_, d_epoch_);
-            k_q4_df2_attn_merge_quant<<<dim3(B, NH_), 128, 0, s>>>(
-                part_, n_chunks, NH_, NKV_, reinterpret_cast<int8_t*>(xqp_), xdp_);
+            if (volta_) {
+                // Use the GGUF engine's tiled FP32 attention instead of the serial pre-Ampere
+                // fallback above. Both consume a head-major FP32 ring and emit planar Q8.
+                K::df2_attention(qn_, kring_[l], vring_[l], kblk_, v_, d_anchor_pos, kRing, window_,
+                                 NH_, NKV_, part_, xqp_, xdp_, s, tag_, d_epoch_, causal_attn_);
+            } else {
+                const int n_chunks = (window_ + 8 + K::kDf2Chunk - 1) / K::kDf2Chunk;
+                k_q4_df2_attn_part_gqa<<<dim3(NKV_, n_chunks, (NH_ / NKV_) / 4), 128, 0, s>>>(
+                    qn_, kring_[l], vring_[l], kblk_, v_, d_anchor_pos, kRing, window_,
+                    NH_, NKV_, causal_attn_, part_, tag_, d_epoch_);
+                k_q4_df2_attn_merge_quant<<<dim3(B, NH_), 128, 0, s>>>(
+                    part_, n_chunks, NH_, NKV_, reinterpret_cast<int8_t*>(xqp_), xdp_);
+            }
             gemm({op.c_str()}, {o_}, B, s, xqp_, xdp_);
             K::df2_conv_rms_quant(o_, dyn_ + ds_half, ds, base_a + 2 * N_, h_,
                                   f32(p + "post_attention_layernorm.weight"), xn_, B, N_, group_, eps_, xqp_, xdp_, s);

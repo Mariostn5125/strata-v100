@@ -483,7 +483,7 @@ inline bool host_stage_on(int dev = -1) { return sub_lossless_on(dev, "STRATA_BW
 // Stage 9 switches (1,000+ tok/s C1: native DFlash2, m=16 Hybrid Tree verify, m16n8k32 verify dense/MoE, Zero-Doorbell WHILE graph)
 inline bool df2_on(int dev = -1) {
     const auto& p = device_profile(dev);
-    const bool arch_ok = (p.cc_major > 7) || (p.cc_major == 7 && p.cc_minor >= 5);   // sm_75+ Turing/Ampere/Ada/Hopper/Blackwell
+    const bool arch_ok = p.cc_major >= 7;   // Volta uses tiled FP32 attention
     return arch_ok && sub_lossless_on(dev, "STRATA_BW_Q4_DF2", true);
 }
 inline bool tree16_on(int dev = -1)     { return sub_lossless_on(dev, "STRATA_BW_Q4_TREE16", false); }    // Opt-in m=16 Hybrid Tree (default off, matching Engine A; --tree 16 or STRATA_BW_Q4_TREE16=1 enables)
