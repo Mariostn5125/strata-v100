@@ -371,6 +371,12 @@ violate the gate/up matching constraint in Strata. KL contributions do not add l
 |---|---:|---:|---:|---:|---:|
 | Q8_0 only (last block up and down) | 2 | 0.00039 | 0.00458 | 99.36% | −0.13% |
 | Q6_K only | 18 | 0.03544 | 0.40191 | 94.53% | +0.56% |
+| Gate/up only (up in blocks 0–9, gate and up in block 39) | 12 | 0.03194 | 0.43841 | 94.94% | +0.57% |
+| Down only (blocks 0–3, 7, 31, 35, 39) | 8 | 0.03019 | 0.39733 | 95.04% | −0.69% |
+
+Both projection tests exceed 0.01 by themselves. On the assistant content alone, mean
+KL is 0.05688 for gate/up and 0.05343 for down. The former raises assistant PPL by 2.52%,
+the latter lowers it by 4.38%. Neither partial conversion resolves the shift.
 
 Keeping just the two Q8_0 tensors at source precision recovers very little of the
 distribution shift. For reproduction see `terminal/tools/v100_eval/README.md`. The chat
