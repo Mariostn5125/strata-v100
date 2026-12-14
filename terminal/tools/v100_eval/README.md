@@ -42,3 +42,30 @@ Recompute the summaries on CPU with `python3 -B "$T/metrics.py" "$D/comparison.c
 and `python3 -B "$T/metrics.py" "$D"/rp*.results.json`. For the chat split add
 `--split-chat "$D/quality-ids.json"` or use the original `"$B/ref.bin"`. The split uses
 Qwen4's specific role token IDs. Supplementary prose has no chat delimiters.
+
+## Original v1.4 with independent gate and up
+
+`check_pack.py` recognizes v7 and checks every routed tensor against the source.
+The real-pack CUDA regression is the optional CMake target `mixed_gateup_parity`.
+It takes the directory containing `pack-trunk40` and `trunk40.gguf`. The decode
+test compares each role with the established equal-type calls on actual expert
+rows. The int8 test retains the actual gate and down tensors and substitutes
+up rows representable exactly in both types. It compares all 37 output rows,
+including a partial tile, byte for byte with the equal-type kernel. A separate
+FP16 check compares interleaved rows with independent dequantization.
+
+For the controlled llama.cpp test, build `build_eval.py --mixed` in a new directory.
+The `probe` and `overlay` modes take ORIGINAL, PLE, TRUNK, RAW, IDS, PROMPTS in that
+order. Use separate RAW and IDS outputs per arm. The overlay must report 120
+overrides with identical types and shapes. All dense inputs and the model
+implementation are fixed between these two arms.
+
+Use `mixed_eval.py DIR prepare CORPUS TOKENIZER` to prepare `prompts.txt` and
+`cases.json`. CORPUS contains the four first-test texts. The Strata arm uses
+`mixed_eval.py DIR run CONFIG` and records first-position FP32 logits using
+`STRATA_DUMP_FIRST_LOGITS`. Each arm writes LABEL.bin and LABEL.ids in DIR.
+`mixed_eval.py DIR compare REFERENCE CANDIDATE` compares full-vocabulary
+distributions in nats at the same prompt and reports matching greedy prefix
+lengths. The cross-engine result includes differences in implementation and
+dense and activation precision. Always distinguish it from the overlay result.
+The the V100 host GPU runner for these arms is under `./cfg/mixed`.

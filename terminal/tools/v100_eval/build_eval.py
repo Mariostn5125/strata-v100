@@ -15,7 +15,7 @@ def insert_once(text, anchor, before):
     return text.replace(anchor, before + anchor)
 
 
-def loader(text, keep=None):
+def loader(text, keep=None, mixed=False):
     text = insert_once(text, '        size_t n_skipped = 0;', '''
         // The extra file is Strata's reformatted trunk. Take only the 20
         // requantized expert tensors. Retain the original metadata and all
@@ -43,7 +43,11 @@ def loader(text, keep=None):
                     allow_override_tensor = true;
                 }
 ''')
-    if keep in ("down", "gate-up"):
+    if mixed:
+        # Force every routed tensor through the overlay, including Q4_K.
+        text = text.replace("cur->type != GGML_TYPE_Q4_K ||", "cur->type != it->second.tensor->type ||")
+        text = text.replace("case GGML_TYPE_Q4_K: continue;", "case GGML_TYPE_Q4_K: break;")
+    elif keep in ("down", "gate-up"):
         op = "!=" if keep == "down" else "=="
         text = insert_once(text, "                    allow_override_tensor = true;\n                }",
                            f'                    if (tensor_name.find(".ffn_down_exps.") {op} std::string::npos) continue;\n')
@@ -62,7 +66,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('llama', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--keep', choices=['q6', 'q8', 'down', 'gate-up'],
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--mixed', action='store_true', help='use all 120 type-preserving v7 replacements')
+    mode.add_argument('--keep', choices=['q6', 'q8', 'down', 'gate-up'],
                         help='leave one group of tensors unchanged for a sensitivity test')
     args = parser.parse_args()
     base = args.llama.resolve()
@@ -71,7 +77,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     src = base / 'src/llama-model-loader.cpp'
     rewritten = out / src.name
-    rewritten.write_text(loader(src.read_text(), args.keep))
+    rewritten.write_text(loader(src.read_text(), args.keep, args.mixed))
     commands = sp.check_output(['ninja', '-C', build, '-t', 'commands', 'llama'], text=True).splitlines()
     compile_cmd = shlex.split(next(cmd for cmd in commands if cmd.endswith(' -c ' + str(src))))
     flags = [x for x in compile_cmd if x.startswith(('-D', '-I', '-std='))]

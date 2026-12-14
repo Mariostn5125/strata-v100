@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -75,15 +76,54 @@ void decode(llama_context *ctx, llama_batch_ext *batch, const std::vector<llama_
     require(llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0, "decode failed");
 }
 
+// Read rows of "greedy_length prompt_token_id ...", one independent
+// context per row. Write the first full distribution and the greedy IDs.
+void probe(llama_context *ctx, llama_batch_ext *batch, const char *path,
+           std::fstream &raw, std::ofstream &out) {
+    std::ifstream input(path);
+    require(input.good(), "cannot read probe IDs");
+    std::string line;
+    while (std::getline(input, line)) {
+        std::istringstream row(line);
+        int limit = 0;
+        row >> limit;
+        std::vector<llama_token> ids{std::istream_iterator<int>(row), std::istream_iterator<int>()};
+        require(row.eof() && limit > 0 && !ids.empty() && ids.size() + limit <= 2048, "bad probe");
+        llama_memory_clear(llama_get_memory(ctx), true);
+        int pos = 0;
+        for (int step = 0; step < limit; ++step) {
+            while (pos < (int) ids.size()) {
+                llama_batch_ext_clear(batch);
+                const int end = std::min(pos + batch_size, (int) ids.size());
+                for (; pos < end; ++pos) {
+                    const llama_pos index = pos;
+                    const int j = llama_batch_ext_add_token(batch, 0, ids[pos]);
+                    require(j >= 0 && llama_batch_ext_set_pos(batch, j, &index) &&
+                            llama_batch_ext_set_output_logits(batch, j, pos + 1 == end), "probe batch");
+                }
+                require(llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0, "probe failed");
+            }
+            const float *x = llama_get_logits_ith(ctx, -1);
+            require(x != nullptr, "missing probe logits");
+            if (!step) raw.write(reinterpret_cast<const char *>(x), vocab_size * sizeof(float));
+            ids.push_back(Distribution(x).top);
+            out << (step ? " " : "") << ids.back();
+        }
+        out << '\n';
+    }
+}
+
 void evaluate(int argc, char **argv) {
-    require(argc >= 9, "compare base|uniform ORIGINAL PLE TRUNK SCRATCH METRICS TEXT...");
-    const bool base = std::string(argv[1]) == "base";
-    require(base || std::string(argv[1]) == "uniform", "unknown mode");
-    std::fstream ref(argv[5], std::ios::binary | (base ? std::ios::out | std::ios::trunc : std::ios::in));
+    require(argc >= 8, "compare base|uniform|probe|overlay ORIGINAL PLE TRUNK SCRATCH METRICS TEXT...");
+    const std::string mode(argv[1]);
+    const bool probes = mode == "probe" || mode == "overlay";
+    const bool base = mode == "base" || mode == "probe";
+    require(probes || base || mode == "uniform", "unknown mode");
+    std::fstream ref(argv[5], std::ios::binary | (base || probes ? std::ios::out | std::ios::trunc : std::ios::in));
     ref.exceptions(std::ios::badbit | std::ios::failbit);
     std::ofstream out(argv[6]);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << std::setprecision(17) << "text,pos,target,base_top,other_top,base_nll,other_nll,kl\n";
+    if (!probes) out << std::setprecision(17) << "text,pos,target,base_top,other_top,base_nll,other_nll,kl\n";
     llama_backend_init();
     const auto cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     require(cpu && ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU), "missing CPU or GPU");
@@ -108,6 +148,14 @@ void evaluate(int argc, char **argv) {
     require(ctx != nullptr, "context init failed");
     auto *batch = llama_batch_ext_init(ctx);
     require(batch != nullptr, "batch init failed");
+    if (probes) {
+        probe(ctx, batch, argv[7], ref, out);
+        llama_batch_ext_free(batch);
+        llama_free(ctx);
+        llama_model_free(model);
+        llama_backend_free();
+        return;
+    }
     const size_t row_bytes = vocab_size * sizeof(float);
     const size_t id_bytes = (count + 1) * sizeof(llama_token);
     std::vector<float> other(vocab_size);

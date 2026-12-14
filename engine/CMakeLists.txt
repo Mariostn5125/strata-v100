@@ -991,6 +991,12 @@ elseif(STRATA_BUILD_TESTS)
   strata_quant_layer()
 endif()
 
+# Real-pack probe, explicitly built and run with a v7 Qwen4 pack directory.
+if(UNIX AND STRATA_ENABLE_CUDA AND STRATA_Q6K_EXPERTS AND STRATA_NATIVE_EXPERTS AND TARGET strata)
+  add_executable(mixed_gateup_parity EXCLUDE_FROM_ALL src/kernels/mixed_gateup_parity.cpp)
+  target_link_libraries(mixed_gateup_parity PRIVATE strata_engine strata_kernels strata_kernels_cpu CUDA::cudart)
+endif()
+
 if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/hit_cpu_order_parity.cu")
   add_executable(hit_cpu_order_parity bench/micro/hit_cpu_order_parity.cu)
   target_link_libraries(hit_cpu_order_parity PRIVATE strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
