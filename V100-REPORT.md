@@ -72,15 +72,20 @@ The early differences repeated in both passes. Indices start at zero. The existi
 
 ### Synchronized batch drafts · STRATA_BATCH_DECODE_SHARE=0
 
-Both arms passed all five fixed prompts. Each arm matched all 8,192 paired IDs from ctxplain, including its differences from solo. The logs confirmed two MTP slot drafters (one proposal per slot, 44 MiB of private state each) in ctxbatch and two DFlash2 slot drafters (23 MiB each) in ctxbdf. Both loaded all 10,240 experts via mmap into the GPU cache. ctxbatch emitted a host-memory warning pricing an additional 16.9 GiB expert arena before reporting mmap. The runs completed. Allow for the pinned KV requirements on this 24 GiB host.
+All three arms passed all five fixed prompts. Each arm matched all 8,192 paired IDs from ctxplain, including its differences from solo. The logs confirmed two MTP slot drafters (one proposal per slot, 44 MiB of private state each) in ctxbatch and two DFlash2 slot drafters (23 MiB each) in ctxbdf. Both loaded all 10,240 experts via mmap into the GPU cache. ctxbatch emitted a host-memory warning pricing an additional 16.9 GiB expert arena before reporting mmap. The runs completed. Allow for the pinned KV requirements on this 24 GiB host.
 
 | Mode | Peak MiB | Min free MiB | Short total | 32 Ki total | 128 Ki total | 250 Ki total |
 |---|---:|---:|---:|---:|---:|---:|
+| MTP solo only, no slot drafts (ctxplain0) |27941|4826|154.53|135.32|119.03|105.67|
 | MTP spec 3, --batch-mtp |28093|4674|180.79|145.49|127.54|110.34|
 | DFlash2 spec 8, STRATA_BATCH_DF2=1 |28549|4218|174.03|145.16|127.54|107.08|
 
 | Mode and input | Pair prompt tok/s | Story tok/s | Code tok/s | Both first IDs by s | Wall s |
 |---|---:|---:|---:|---:|---:|
+| No slot drafts short | — |77.30|77.23|0.48|7.10|
+| No slot drafts 32 Ki |3065.64|67.63|67.69|21.38|29.01|
+| No slot drafts 128 Ki |2856.82|59.49|59.54|91.76|100.61|
+| No slot drafts 250 Ki |2625.19|52.83|52.83|195.03|205.06|
 | MTP short | — |83.80|96.99|0.50|6.35|
 | MTP 32 Ki |3033.58|67.93|77.56|21.61|28.91|
 | MTP 128 Ki |2851.51|58.72|68.82|91.93|100.78|
@@ -90,7 +95,7 @@ Both arms passed all five fixed prompts. Each arm matched all 8,192 paired IDs f
 | DFlash2 128 Ki |2858.73|48.54|79.00|91.70|100.49|
 | DFlash2 250 Ki |2624.54|40.43|66.64|195.08|205.47|
 
-Means cover two pairs per cell. Each pair's story and code rates are measured over the same concurrent interval. DFlash2 helps code and MTP helps story in this workload. Totals at 32 and 128 Ki are inside the noise band. MTP keeps 456 MiB more free and has the higher short total.
+Means cover two pairs per cell. Each pair's story and code rates are measured over the same concurrent interval. DFlash2 helps code and MTP helps story in this workload. Totals at 32 and 128 Ki are inside the noise band. MTP keeps 456 MiB more free than DFlash2 and has the higher short total. Relative to no slot drafts, --batch-mtp adds 17.0%, 7.5%, 7.1% and 4.4% aggregate decode. At the two longest depths prefill dominates total wall time.
 
 # GGUF v1.4 · main strata program on the V100 host
 
