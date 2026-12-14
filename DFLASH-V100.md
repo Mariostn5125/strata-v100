@@ -645,3 +645,11 @@ mapped directly, the undrafted reference produced the exact same prompt and
 output JSON as the undrafted split trunk. Both DFlash2 builds therefore match
 the original routed-weight reference on **5 × 256/256** IDs. This control keeps
 the same dense conversion, PLE shard and Strata arithmetic throughout.
+
+The original-shard Strata run and the fused split-trunk run also produced
+byte-identical first-position FP32 logits on all 69 inputs. Mean, p99 and
+maximum KL were zero. All 69 top-1 IDs and all 80 chat continuation IDs matched.
+The SHA-256 of both 69 × 248,320 float dumps is
+`a52430d259ccf9a0c82a611a28b204fd2a5b88b03e9f4dc6a14b30daacff2998`.
+These two within-runtime controls isolate the pack's effect. Neither implies
+that switching from llama.cpp to Strata preserves the full distribution.
