@@ -572,3 +572,12 @@ formats in separate warp passes before the existing SwiGLU and Q8_1 epilogue.
 separate and fused builds produced identical FP32 first-position logits on all
 69 probes (mean and p99 KL zero) and identical greedy IDs throughout these probes.
 The five 256-token checks below use the plain separate build as the reference.
+
+### Greedy check with DFlash2
+
+With normal launch settings, width 8, confidence 0.35 and fallback disabled, the
+separate mixed build matched all 1,280 undrafted Strata IDs at temperature zero.
+The five prompts in `terminal/tools/dflash2_greedy.py` each generated 256 tokens.
+After excluding suffix lookup, the drafter accepted 133/232 on code, 109/209 on
+story, 200/258 on reasoning, 110/212 on SQL and 130/219 on science. These counts
+are for greedy generation. The throughput test uses sampled text.
