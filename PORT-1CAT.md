@@ -425,3 +425,60 @@ the default 48-entry Q4_K kernels via cuobjdump -sass. cmp matched all
 opt-in kernels use 121 and 120 registers respectively with no local
 memory or stack. Only sm_70 was built and run. No other GPU, HIP or
 full cross-platform test suite was exercised.
+
+## Follow-up 0 · Final decode profile, 10:03 UTC
+
+Measured release.bin at d4806a67e, original RAM config, STRATA_V70_PREFILL=1.
+dtrace.nsys-rep and finalroof.py live with the test configs. Both requests
+match the original pro trace's raw input and output IDs. After the first
+story ID, 95 generated tokens took 773.67 ms under tracing. All 53,607
+launches had graph node IDs. This time there were 47 rounds (42 × 3, 3 × 4,
+2 × 6). Include families costing at least 80 µs per output token.
+
+Effective GB/s estimates use the same useful-bytes convention as above.
+Nsight Systems measures durations, not physical DRAM transactions. Count
+the routed trunk separately from IQ4_NL, and include all window widths.
+Shared Q8 covers two 512 × 2048 projections and one 2048 × 512 projection.
+Other Q8 uses inferred shapes from the grid and pack, so is approximate.
+Attention counts Q alone (lower bound), routing counts logits and selected
+ID/weight pairs, combine counts eight routed rows plus shared input and
+output. These last ratios say little about the cost of synchronization.
+
+| Final kernel family | µs/output ID | GB/s | % of 900 |
+|---|---:|---:|---:|
+| q8_v70_kernel dense |1207.6|537.22|59.69|
+| native_gu_fused_kernel |808.2|231.09–737.52|25.68–81.95|
+| gr_up_q8_kernel |769.3|114.64|12.74|
+| native_small_mmvq_kernel head |643.8|812.76|90.31|
+| gr_down_q8_kernel |620.5|142.14|15.79|
+| native_down_lds_kernel |551.9|169.20–540.00|18.80–60.00|
+| native_mmvq_multi_kernel shared |353.1|189.16|21.02|
+| q8_v70_kernel head |322.4|811.54|90.17|
+| route_and_plan |250.0|0.27|0.03|
+| gdn_step_norm_multi_kernel |192.1|162.06|18.01|
+| native_quantize_q8_1_kernel |178.6|15.85|1.76|
+| bf16_f32_mmvf_multi_aux_cta_kernel |155.0|134.43|14.94|
+| attn_chunk_kernel_pre75 |152.3|1.80|0.20|
+| gdn_ab_multi_kernel |139.8|27.83|3.09|
+| native_small_mmvq_kernel other |113.8|502.70|55.86|
+| native_mmvq_multi_kernel other |98.9|361.72|40.19|
+| combine |98.3|52.64|5.85|
+| gdn_step_commit_layers_kernel |88.6|687.51|76.39|
+| bf16_f32_mmvf_multi_kernel |84.5|153.49|17.05|
+
+### What limited the decode trials
+
+* Q8 K=128 packing added 1,275 MiB for +0.25% story. The two vocabulary kernels already use about 90% of the weight bandwidth ceiling.
+* W13 paired rows duplicated work already fused by Strata. The 128-register kernel lost 3.55% on story.
+* Four-tile W2 cut a call by 3.05 µs. At roughly 19 calls per token this saves under 1% of traced decode time.
+* HC split kept an extra middle reduction. Its net saving was 1.02 µs per projection across about 76 projections per token.
+* HC plus W2 gained 0.60% on story vs base3. The two per-call reductions together predict less than 2% overall.
+* Wider HC used 113–115 down registers and more blocks. Overlapping the rows did not improve greedy throughput beyond +0.47% with W2.
+* The 16–32-warp route still needed a merge. Total routing improved only 0.20 µs per call including fallback.
+* Warp GDN needed separate normalization. Together they saved only 0.07 µs per call.
+* QFUSE with wide HC failed the output gate on all six requests. Speed was not evaluated.
+* No additional graph capture was needed. Attention's entire chunk stage was only 2% of this trace and the FP16 conversion would change arithmetic.
+
+The biggest potential savings are avoiding whole draft or verify rounds
+and reducing the cost of the HC projections. Low effective bandwidth
+alone does not show a particular memory optimization will help.
