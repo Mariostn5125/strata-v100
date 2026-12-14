@@ -8,6 +8,19 @@ Merged . dflash-sm70 at ffee9ef9a, merge commit de2048b2b. Both repos share 68d6
 
 The long input fixtures use the same tokenizer and chat wrapper as the greedy prompts. Unique archive prefixes prevent continuation of a previous fill. Each input ends with the original story or code instruction. Token counts including the chat template were checked on CPU for 32,768, 131,072 and 256,000. The batch engine allocates two slot sessions in addition to the solo session. Full int8 K/V alone costs 2.58 GiB per session at 262,144 tokens. Use the existing KV streaming support where needed to maintain free VRAM. PLE and KV are separate allocations.
 
+## Unlocked SSD PLE · 32,768 context
+
+Use explicit `--ple-io direct`. Updated the previous 32K MTP launch copy in unbound14-pack/strata-v100-unbound14-fast.json. The original RAM JSON remains at ./cfg/gguf/fast-ram.json for reference only. All disk tests use the same validated PLE shard. Both settings matched 1,280/1,280 IDs against g14main and had 8,024 MiB minimum free VRAM. Speeds are tokens/s over two bench.py runs each.
+
+| 0.1.79 MTP spec 3 | Code | Story | Think | 3,274 prompt | 13,324 prompt |
+|---|---:|---:|---:|---:|---:|
+| Previous RAM table |176.19|130.85|177.69|2971.72|3092.27|
+| ssdmap, unlocked mmap |61.05|32.80|73.47|1942.95|2548.10|
+| ssddir, explicit direct |173.25|126.12|176.78|2967.55|3094.65|
+| Direct vs previous |−1.67%|−3.61%|−0.51%|−0.14%|+0.08%|
+
+Direct opens the SSD reader and releases the mapping. The engine's default bounded row cache is enabled. No PLE table lock or full-table preload. The read probe reported 358,462 rows/s. mmap was sensitive to page faults, with thousands of major faults per request and 0 MB of expert reads during decode. Story rose from 20.1 to 45.5 tok/s across its two runs but remained well below direct. The RAM numbers are from the prior session, so small differences include session variance.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
