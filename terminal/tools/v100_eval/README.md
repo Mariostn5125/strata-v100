@@ -83,3 +83,24 @@ directory and `--native` to the first shard symlink inside it. Keep
 generator uses the original GGUF directory of tensors, independently of
 the split trunk's offsets. Use the same probe and greedy runners under
 the GPU guard. Compare `original` against the packed target in both tests.
+
+## Volta PLE cache profile
+
+For the optional v1.4 trial, run from the repository root on the CPU. Use
+calibration texts distinct from the evaluation prompts. The tool writes
+little-endian uint32 row IDs in descending frequency order. The file contains
+no model weights. A 1,024 MiB profile can also serve the two smaller budgets.
+
+```sh
+pack=$MODELS/unbound14-mixed-pack
+python3 terminal/tools/v100_eval/ple_profile.py \
+    --trunk "$pack/trunk40.gguf" --tokenizer "$pack/pack-trunk40/tokenizer" \
+    --output toprows.u32 --mib 1024 train.rp train.py.txt
+```
+
+With the trial build on one V100 and one slot, use `--ple-io mmap` and set
+`STRATA_PLE_HOT_PROFILE` to the absolute path and `STRATA_PLE_HOT_MIB` to
+256, 512 or 1024. The rows use 512 bytes each on v1.4. The device allocation
+comes before expert-cache sizing. Verify that the log still reports all
+10,240 expert slots. Unset both variables for the default path. See
+V100-REPORT.md for measured free VRAM and the matched control.
