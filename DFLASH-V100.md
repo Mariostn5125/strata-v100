@@ -308,3 +308,34 @@ The two untuned runs set `STRATA_DF2_SM70=0` on the same binary.
 | dfold8c35c | untuned DFlash2 8 / 0.35 | 190.1 · 62.0% | 114.7 · 49.4% | 205.0 · 68.9% | 708 |
 | dfv8c35d | DFlash2 8 / 0.35 | 184.1 · 61.1% | 113.2 · 49.4% | 224.7 · 70.8% | 3,734 |
 | mtp3e | MTP 3 | 161.8 · 78.7% | 112.7 · 39.4% | 164.8 · 81.7% | 737 |
+
+## Follow-up on 14 December
+
+### Expert conversion in Unbound v1.4
+
+The original v1.4 GGUF has 41 blocks including MTP. The pack's `trunk40.gguf` also splits
+fused dense tensors, drops the MTP block and changes header fields. To isolate the routed
+experts, the test uses the original GGUF and shared PLE shard in both arms. A private
+llama.cpp loader built against the local `ead0e29` objects takes exactly the 18 Q6_K and
+two Q8_0 replacements from the uniform trunk. It rejects unexpected counts, types or shapes.
+Both models use CPU placement for `per_layer_token_embd`, FP16 KV, flash attention and the
+same tokenizer. The original llama.cpp tree is read-only throughout.
+
+`terminal/tools/v100_eval` prepares four inputs. Each contributes 1,280 teacher-forced
+next-token distributions after 256 warm-up tokens, 5,120 positions total. Texts are prose,
+original multi-turn roleplay, Python source and worked reasoning. The evaluator stores
+original FP32 logits temporarily and computes full-vocabulary KL(original || uniform) in
+nats with double-precision reductions. A 64-position replay of the original checks drift.
+
+### Roleplay at 32K and 128K
+
+The long English chats have 32,768 and 131,072 input tokens with 80 and 300 completed
+user/assistant pairs. Their casebook history uses paragraph groups from Arthur Conan Doyle's
+[The Adventures of Sherlock Holmes](https://www.gutenberg.org/ebooks/1661) and
+[The Memoirs of Sherlock Holmes](https://www.gutenberg.org/ebooks/834) as collaborative prose.
+Both end with the same original interactive station mystery. The two histories share
+their final 30,000 prefix tokens. The test will compare MTP and DFlash2 on the original
+production Unbound target, keeping this experiment distinct from the v1.4 conversion check.
+
+At 02:06 UTC, the comparison tool is built and both prompt lengths are verified offline.
+The GPU window is closed. The private queue polls every 300 seconds.
