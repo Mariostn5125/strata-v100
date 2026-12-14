@@ -38,3 +38,30 @@ The shared GPU request marker is set. The first grant check was closed.
 * verify_kernels.cu uses one warp per token for top-8 plus a plan merge.
   Its GDN state dot has four ordered 32-element partials. A warp port must
   keep that order and the speculative commit boundary.
+
+## Test preparation · 06:41 UTC
+
+The GPU grant was still closed at 06:39:40 UTC. A five-minute poll records
+grant state in ./cfg/windows. Each test server uses run.sh,
+which acquires the shared flock, checks the grant and the empty compute
+list, and keeps the lock through teardown. guard.py supervises descendants
+by PID and watches for revocation. The test home is private and
+STRATA_KEEP_LEFTOVERS=1 disables the server's cleanup of other engines.
+
+client.py uses story, code, geology, structured records, roleplay and a
+523-record manifest. The model tokenizer counted 14,427 IDs for the manifest
+alone. server.py records input and raw generated IDs at StrataEngine.generate,
+including the first emitted token. Profiling uses separate NVTX ranges to
+that first ID and from there to completion. The speed run uses the supplied
+bench.py. The capture wrapper passes through its lengths without logging IDs.
+
+Independent trials prepared for the next build, all disabled for the baseline.
+
+| Trial | Change | Evaluation |
+|---|---|---|
+| Q | Q8_0 plane loads, unrolled K and a separate warp reducing each column | Pending |
+| G | Adapt Strata's 8-column warp GDN to the 8-row build, streaming commit stores without q loads | Pending |
+| R | Eight warps per token, 16–32 per window, local top eight then a 64-way merge using original FP32 logits | Pending |
+| W13 | Compute gate/up pairs together and keep SiLU and Q8_1 in the block | Pending |
+| W2 | Four 32-row tiles with coalesced stores to each entry's exclusive output | Pending |
+| P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Pending |
