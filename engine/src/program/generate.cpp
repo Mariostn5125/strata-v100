@@ -22814,6 +22814,34 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
+#if defined(STRATA_Q4_OPT) && defined(STRATA_PREFILL_FUSED) && !defined(STRATA_PREFILL_MMQ) && !defined(STRATA_USE_HIP)
+                // A private buffer normally skips lend(), including its equal cut.
+                // Keep the resident GGUF's prompt boundaries when the loan is removed.
+                if (o.no_prefill_borrow && o.batch <= 1 && stages.empty() && !multi_gpu && !peer.valid() &&
+                    !o.prefill_head_alias && b0 - a0 > sp.chunk() && sp.chunk() == o.prefill_chunk) {
+                    static const bool equal_owned = [] {
+                        const char* v = std::getenv("STRATA_V100_EQUAL");
+                        if (!v || v[0] != '1') return false;
+                        int dev = 0;
+                        cudaDeviceProp prop{};
+                        return cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+                               strata::cc_of(prop.major, prop.minor) == 70;
+                    }();
+                    if (equal_owned) {
+                        const int64_t n = b0 - a0;
+                        const int64_t c = loan_chunk(n, planned_chunk(n, sp.chunk(), pf_plan_chunk, true));
+                        if (c > 0 && c < sp.chunk()) {
+                            plan.chunk = c;
+                            plan.from = a0;
+                            plan.to = b0;
+                            plan.single = false;
+                            plan.chunked = false;
+                            std::fprintf(stderr, "strata prefill: Volta resident prompt %lld tokens, chunks of %lld\n",
+                                         (long long) n, (long long) c);
+                        }
+                    }
+                }
+#endif
                 const bool planned = plan.chunk > 0;
                 const bool plan_single = planned && plan.single;
                 if (b0 - a0 > req_chunk_len) {

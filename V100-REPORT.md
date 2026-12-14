@@ -284,3 +284,7 @@ g14main is the token reference. Five prompts in ./cfg/gguf/main.py (code, story,
 | v1.3 production, supplied range | 146–154 | 105–112 | 150–166 | 1250–1400 | 2470–2530 |
 | g14main pass 1 |169.2|123.3|173.6|1679.8|1494.6|
 | g14main pass 2 |147.4|103.3|155.3|2148.6|2734.4|
+| g14ship 0.1.74, v1.4 pack |164.55|119.33|168.85|2295.95|2759.60|
+| g14own main --no-prefill-borrow |164.95|118.35|169.53|2960.90|3087.05|
+
+Both arms exactly matched the five fixed prompts. The private buffers kept all experts resident but changed the 13k benchmark answer from 3 to 11 tokens. On two additional 256-token greedy checks at 3,165 and 13,615 input tokens the first divergence was none and **41**, respectively (zero-based). Reject g14own. In serve, the borrowed path's lend() balances the chunks, while owned buffers skip that step and take the full 8,192. Trial STRATA_V100_EQUAL=1 keeps the equal cut for the resident path via the existing force_chunk plan. Check both long prompts and the short set.
