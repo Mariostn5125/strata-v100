@@ -500,3 +500,29 @@ MTP drafts. STRATA_V70_ROLL starts at two candidates. It updates a ring of
 16 MTP rounds, excludes lookup rounds, and changes both production and
 verification before the next step. Mode 1 uses 46/60/75/87% acceptance
 thresholds and mode 2 uses 35/70/83/92%. Depth is reset per request.
+
+10:10 UTC. rp8d matched the six original requests before establishing
+the three new references (256 outputs each, no reused input). The
+original executable gave 127.6 / 118.5 / 114.4 tok/s on tide / inn /
+watch. Their harmonic mean was 119.92. ref3 repeated the inputs twice
+with exact IDs and 128.25 / 119.15 / 115.30 tok/s. All RP numbers below
+use predicted_per_second from the server with equal 256-token weights.
+A second pass may reuse the 32,499-token prefix, so compare only decode.
+The first pass prefills the whole chat. testroll.cpp passed checks for
+warmup, saturation, eviction, empty windows and capping chain acceptance.
+
+### E · Lookup opportunity
+
+At the 255 positions after the first token of each greedy response,
+repeats.py checks earlier trigrams with the benefit of knowing the
+answer. A trigram matched somewhere in 7 / 4 / 13 positions, of which
+only 2 / 1 / 7 had even one correct following token. Only watch had
+correct runs of three or more (two positions). The repeated settings
+and names in the history leave little to copy in fresh prose. ref3
+used just one lookup window per pass on the three chats combined.
+
+For a separate stress case, callback.py adds a 458-message railway chat
+(call) at the same 32,504 input tokens. It asks for a familiar station
+call and a choral response with five recurring names. Report this case
+separately so it cannot hide a regression on freer dialogue. The E runs
+use the same standard six requests, the three chats and call, in order.
