@@ -242,3 +242,16 @@ HC includes 576.1 down, 147.7 mid and 568.0 up. W2 matches the baseline
 grid capacities at an estimated 202–623 GB/s (22–69% of 900). The combined
 prompt kernels save 11.1 µs/input ID, about 3.5% of the traced kernel
 total. Prompt GDN consumes that saving and more. Remove it.
+
+08:29 UTC. pwarp alone matched the 1,536 IDs but reached 2857.00 /
+2941.45 prefill, below the references. The reduced build removes pwarp.
+50f5d4841 adds a scalar fallback for unaligned expert pointers, a guard
+for the CUDA y-grid limit and fixes the branch around wide-window builds.
+Test binaries clean.bin (before those guards) and final.bin (after) use
+STRATA_V70_W2, STRATA_V70_HC and STRATA_V70_PREFILL set to 1.
+final.bin SHA-256 is 28058248b2bd69018f41854734ad500019f90ddd74f7300fcfcea96db4e6c5c0.
+
+Offline mapping.py checked 17,280 Q4_K sub-block reads, first row of
+experts 0, 127 and 255 in the 120 trunk matrices, comparing scalar and
+vector byte offsets. All matched. Simulated W2 writer indices for group
+sizes 1–32 were unique and covered each tile. Neither replaces GPU parity.
