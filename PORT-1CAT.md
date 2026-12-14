@@ -294,3 +294,36 @@ by the six summed decode durations. Sampled throughputs are arithmetic means.
 The first decode combination misses the gate. The wide build at 9013ae50d
 uses 113/115 registers for down at 3/4 rows and 51/61 for up, no stack or
 local bytes. It retains W2 and P for a comparison to final.
+
+## RAM diagnostic trace and clean build
+
+09:43 UTC. diag.nsys-rep uses the original RAM arguments and the six
+diagnostic switches. Both input vectors and all 96 + 12 generated IDs
+match pro. Same NVTX ranges. There are 45 verifier rounds instead of 46
+and two five-row windows, so the per-call numbers use counts from each
+trace. Include the five-row fallback, the HC middle reduction and GDN norm.
+
+| Stage | pro µs/ID | diag µs/ID | pro → diag µs/call |
+|---|---:|---:|---:|
+| HC down + mid + up |1337.9|1231.7|17.269 → 16.251 per projection|
+| Q4_K W2 |525.1|456.0|27.111 → 24.065|
+| GDN verifier |183.9|178.9|12.662 → 12.591|
+| Top eight and planning |242.2|233.2|12.505 → 12.307|
+| Prompt Q4_K gate/up |89.1|80.5|40 layers|
+| Prompt Q4_K down |43.1|40.5|40 layers|
+| Prompt GDN |25.5|42.0|30 layers|
+| Prompt attention |36.4|36.5|10 layers|
+
+W2 reaches 196–610 GB/s (22–68% of 900). The grouped prompt projections
+improve from 132.2 to 121.0 µs/ID, or about 3.5% of all traced prompt
+kernel time. GDN lookahead costs an extra 16.5 µs/ID. Existing full
+attention uses head width 256 and already holds the tensor-core prompt
+accumulators in registers. Short-story decode attention used 150.1 µs
+per ID including draft, about 2% of the traced GPU work. An FP16 reordering
+of its FP32 products would risk parity with little headroom here.
+
+09:45 UTC. prompt2 repeated P alone at 126.85 / 172.15 / 178.82 with
+3006.75 / 3187.95 prefill, +1.26% / +3.46% vs base3 and all 1,536 IDs.
+Build ef09d1f8d isolates P with the alignment and grid checks. wide and
+fused are separate trials of the alternate HC configuration. fused adds
+Strata's existing STRATA_QFUSE=1 to write Q8_1 at the producer.
