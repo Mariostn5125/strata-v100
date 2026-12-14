@@ -21,6 +21,12 @@ The trial uses decoded FP32 rows to avoid adding rounding. Each 160-float row co
 
 The original archive fixtures are highly repetitive. Use the roleplay and Python source inputs for the cache comparison. Count actual prompt and speculative verify hits separately, since draft proposals add lookups outside the final output.
 
+## Residency check and builds
+
+The mixed-gateup reference SHA-256 is e47e2ddf5e2476b81e696767cdf6a42e260ae755ebde6c6261830fc7d8e8ee6c. The merged build-lossless/strata digest is 996bccd521e19f4847e92f386b27c4bb3ed4d8cd571ac39bb8a21a099b49b192. The separate build-ple/strata test executable from 4ef7a217b has digest 56cb7c09f0be801805c163135788f4b32d21e742605dbb3691733efa36d95e34.
+
+The first mixed reference pilot (mixedref) used --expert-cache auto with 3,072 MiB requested reserve. It allocated 10,107 of 10,240 slots. Decode missed experts, and the same short inputs with limits 256 and 512 disagreed at output indices 11 (code) and 57 (story), zero-based. The first 512-token runs were 134.3 code and 95.3 story. The SSD probe also warned at 13,412 rows/s. Stopped the pilot and excluded its outputs from the reference. Require --expert-cache 10240 in subsequent configurations and check the actual allocation. The physical free memory guard remains independent of the requested reserve.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
