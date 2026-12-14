@@ -1,3 +1,7 @@
+# the V100 host V100 · SSD PLE and long context · 14 Dec 2026
+
+Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
