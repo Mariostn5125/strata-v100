@@ -339,3 +339,15 @@ production Unbound target, keeping this experiment distinct from the v1.4 conver
 
 At 02:06 UTC, the comparison tool is built and both prompt lengths are verified offline.
 The GPU window is closed. The private queue polls every 300 seconds.
+
+The long-context runner uses raw `--serve` requests. Its first branch reads the whole prompt
+and checks a 256-token greedy continuation against plain. The next three use matched seeds,
+temperature 0.6, top-p 0.95 and top-k 20. They request 512 tokens each with different final
+clues. The checkpoint leaves 2,048 prompt tokens to reread so the DFlash2 context window
+is populated. Decode speed is generated tokens divided by aggregate decode time, excluding
+prefill. Per-drafter acceptance subtracts suffix counts from engine totals.
+
+The private runner in `./cfg/follow` holds the GPU lock, requires the window
+and an empty process query, and supervises child PIDs throughout each run. Offline checks
+passed for the protocol at both lengths and for analytic KL and self-KL. All routed tensor
+shapes, offsets and tokenizer metadata matched expectations.
