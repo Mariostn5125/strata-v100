@@ -6,6 +6,20 @@ Reference and candidates use explicit direct PLE on SSD, no table preload or RAM
 
 Test files live in ./cfg/lossless. longref.py takes the host lock, checks the grant, time reservations and empty GPU list and monitors VRAM at 200 ms intervals. It uses port 8097. Five fixed greedy requests of 256 IDs precede the extended tests. The earlier archive story/code fixtures are unchanged. Compare the 512 generated IDs per request using the full prompt ID hash as key, independent of slot admission order. Paired decode is the aggregate over the common interval from the later first ID to the earlier last ID.
 
+## Handoff · lossless
+
+Both requested deployment files use **build-lossless/strata**, explicit SSD PLE and 10,240 GPU experts. The mixed pack is larger than the previous uniform version. Auto sizing admitted partial residency on this machine and failed output checks. Keep the explicit slot count. This is a fixed-machine recommendation for an otherwise idle the V100 host.
+
+| File under $MODELS/unbound14-mixed-pack | Mode | Short | 128 Ki | 250 Ki | Minimum free |
+|---|---|---:|---:|---:|---:|
+| strata-v100-unbound14-lossless-262k.json | DFlash2 story |122.45|107.35|105.60|3,834 MiB|
+| same single-slot file | DFlash2 code |172.40|182.30|154.10|3,834 MiB|
+| strata-v100-unbound14-lossless-262k-batch2.json | MTP, two simultaneous streams combined |175.41|124.12|103.38|3,088 MiB|
+
+Values are mean decode tokens/s. Each server reproduced **11,264/11,264 IDs** against the mixed-gateup executable at identical 262K SSD settings. The older 32K Job 2 archive has one later difference at think index 190, also seen on the reference itself. Use one slot for per-user speed. Use the paired configuration for overlapping requests, accounting for long prefill stalls.
+
+For sustained long prefill, a separate opt-in single-slot trial at **build-ple/strata-v100-unbound14-lossless-262k-hot1024.json** uses mmap and a 1,024 MiB hot-row allocation. It improved roleplay and code prefill over plain mmap by 19.73% and 10.15% at 250 Ki. There was no material decode gain over mmap. The two production candidates above retain the larger VRAM margin and the fully validated direct read path. No service changes were made.
+
 ## PLE calibration · CPU only
 
 The v1.4 GGUF metadata supplies the three hash multipliers, 16 head offsets and vocabularies. Each token requests eight bigram and eight trigram rows. The PLE shard contains 160,003,584 rows. profile_rows.py in the private trial directory ranks rows using 131,831 tokens each from a literary archive (pg1661) and Python sources from strata_control and tools. Calibration excludes the separate pg834 roleplay archive and server.py evaluation code. Stable tie break by row ID. The first profile contained 2,082,950 distinct indices (SHA-256 28f30992b21306b695de4794f454f5fb2796c502c69e2dbef6593c831662e007). For the largest budget only, break zero-frequency ties with the remaining 45,156 calibration code tokens, adding 14,202 indices at the end. Verified the full original prefix byte for byte. The final toprows.u32 has SHA-256 66d18a07b37a3bdc50d6239476a8746ccf9941e32949e153203f8baef3abd35a. Only row IDs are stored in that file.
@@ -75,11 +89,12 @@ The baseline disk run uses the recommended lossless binary with direct PLE and i
 
 ### Measured budgets
 
-All three VRAM runs and disk passed all 1,792 fixed and extended IDs plus 2,048 evaluation IDs per setting. Each budget kept all experts resident. Hits count actual lookups in the PLE gather, including unaccepted tokens in speculative verify. Mean hit fractions are rounded to two decimals. The engine tested slightly fewer than 256,000 prompt IDs in the prefill gather because it handles the last five in the suffix.
+All three VRAM runs, the mmap control and disk passed all 1,792 fixed and extended IDs plus 2,048 evaluation IDs per setting. Each budget kept all experts resident. Hits count actual lookups in the PLE gather, including unaccepted tokens in speculative verify. Mean hit fractions are rounded to two decimals. The engine tested slightly fewer than 256,000 prompt IDs in the prefill gather because it handles the last five in the suffix.
 
 | VRAM budget | RP prompt hits | RP verify hits | Code prompt hits | Code verify hits | Preload s | Peak MiB | Min free MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Direct SSD | — | — | — | — | — |28933|3834|
+| mmap, 0 MiB | — | — | — | — | — |28933|3834|
 | 256 MiB |38.88%|33.20%|35.40%|26.09%|23.42|29189|3578|
 | 512 MiB |43.68%|36.40%|38.67%|28.71%|9.06|29445|3322|
 | 1,024 MiB |48.38%|40.44%|42.01%|30.64%|29.81|29957|2810|
@@ -87,6 +102,7 @@ All three VRAM runs and disk passed all 1,792 fixed and extended IDs plus 2,048 
 | Setting | RP prompt | RP decode 1 / 2 | Mean | Code prompt | Code decode 1 / 2 | Mean |
 |---|---:|---|---:|---:|---|---:|
 | Direct SSD |1522.20|61.3 / 82.2|71.75|1681.75|110.1 / 109.7|109.90|
+| mmap, 0 MiB |1655.30|111.2 / 113.9|112.55|1751.20|148.9 / 151.0|149.95|
 | 256 MiB |1509.00|91.2 / 117.4|104.30|1760.70|114.5 / 153.7|134.10|
 | 512 MiB |1600.55|116.2 / 117.3|116.75|1846.00|154.7 / 152.0|153.35|
 | 1,024 MiB |1981.95|113.8 / 114.9|114.35|1928.90|153.6 / 152.0|152.80|
@@ -95,7 +111,23 @@ Rates in tokens/s at 256,000 input IDs. Minima were observed during the 250 Ki r
 
 The CPU tool terminal/tools/v100_eval/ple_profile.py reproduced all 2,097,152 ordered indices byte for byte from the private train.rp and train.py.txt files. Test configs hot256, hot512 and hot1024 use the same selected prefixes. The per-budget timings are in .loads and .engine.log files under ./cfg/lossless, alongside disk, mixedextra, residentref, solo, dual and cold.
 
-# the V100 host V100 · SSD PLE and long context · 14 Dec 2026
+### Decision relative to the same mmap binary
+
+| Budget | RP prompt | RP decode | Code prompt | Code decode |
+|---|---:|---:|---:|---:|
+| 256 MiB |−8.84%|−7.33%|+0.54%|−10.57%|
+| 512 MiB |−3.31%|+3.73%|+5.41%|+2.27%|
+| 1,024 MiB |+19.73%|+1.60%|+10.15%|+1.90%|
+
+Keep only the 1,024 MiB configuration as an opt-in **prefill** improvement. Both prefill passes beat both no-cache passes by more than 3% on both workloads. The 256 and 512 MiB trials failed at least one workload. The large gains in decode vs direct SSD mostly came from the I/O path and warm state. The no-cache mmap control (label cold) was run last and reported zero major faults on these four long requests. This control is warm despite its filename. No cold-start guarantee. At the measured rates, the 29.8 s preload can outweigh the time saved on one code request. Avoid this allocation for the two-slot server.
+
+The opt-in JSON lives alongside its executable and the 8 MiB row ID file in ./build-ple. SHA-256 of the JSON is 3dee89f5b45f97279e09ea8e901aa76dc07cdd2680668c17d1cf76c31859ba5e. Compared with hot1024, only the profile location, deployment paths, binding and private test variables changed. The profile copy was verified byte for byte. It uses no table lock. The 1,024 MiB variant passed the seven prompts and two passes of the RP/source pair. The broader archive and Job 2 replay suite applies to the direct SSD candidates.
+
+The last GPU server stopped and released the shared lock at 13:22:52 UTC. Other jobs still need the shared wanted marker. Launch copies were verified with verifydeploy.py. Use audit.py with residentref for solo/dual, and mixedextra,residentref for the held-out cache trials. checkfixed.py and replaycheck.py cover the independent fixed sets. Raw timings, config copies and scripts are in ./cfg/lossless. The incremental patch v100-opt.patch is relative to 39683b26f, and v100-lossless.patch is its named copy. The full diff against 68d642db5 is in ./cfg/lossless/v100-lossless-full.patch.
+
+# Archive · earlier uniform pack, SSD PLE and long context · 14 Dec 2026
+
+The following sections use the requantized GGUF and have been superseded for lossless deployment.
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
 
