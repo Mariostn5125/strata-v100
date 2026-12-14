@@ -563,3 +563,12 @@ three match through 16. The mean KL on those five initial distributions is 0.007
 On the 16 roleplay prefixes it is 0.04552. The 69-prefix cross-engine mean remains
 above 0.01 despite the exact weight-preservation result. Neither FP16 change
 eliminates the gap. This sample differs from the earlier 5,120-position test.
+
+### Fused mixed decode
+
+The mode-8 CUDA kernel stages each group's activations once, then handles the two
+formats in separate warp passes before the existing SwiGLU and Q8_1 epilogue.
+`STRATA_MIXED_FUSED=0` keeps the separate gate/up and epilogue calls. The initial
+separate and fused builds produced identical FP32 first-position logits on all
+69 probes (mean and p99 KL zero) and identical greedy IDs throughout these probes.
+The five 256-token checks below use the plain separate build as the reference.
