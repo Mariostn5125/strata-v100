@@ -384,7 +384,7 @@ user/assistant pairs. Their casebook history uses paragraph groups from Arthur C
 [The Adventures of Sherlock Holmes](https://www.gutenberg.org/ebooks/1661) and
 [The Memoirs of Sherlock Holmes](https://www.gutenberg.org/ebooks/834) as collaborative prose.
 Both end with the same original interactive station mystery. The two histories share
-their final 30,000 prefix tokens. The test will compare MTP and DFlash2 on the original
+their final 30,000 prefix tokens. The test compares MTP and DFlash2 on the original
 production Unbound target, keeping this experiment distinct from the v1.4 conversion check.
 
 The long-context runner uses raw `--serve` requests. Its first branch reads the whole prompt
@@ -398,3 +398,13 @@ The private runner in `./cfg/follow` holds the GPU lock, requires the window
 and an empty process query, and supervises child PIDs throughout each run. Offline checks
 passed for the protocol at both lengths and for analytic KL and self-KL. All routed tensor
 shapes, offsets and tokenizer metadata matched expectations.
+
+### Measured roleplay decode
+
+| Fill | Drafter | Width | Confidence | Prefill s | Accepted / offered | Acceptance | tok/s | vs MTP | Greedy match |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 32K | MTP | 3 | — | 11.1 | 657 / 1,696 | 38.7% | 109.3 | — | 256/256 |
+| 32K | DFlash2 | 8 | 0.35 | 11.2 | 547 / 1,106 | 49.5% | 117.8 | +7.8% | 256/256 |
+| 32K | DFlash2 | 6 | 0.35 | 11.5 | 545 / 1,101 | 49.5% | 118.9 | +8.8% | 256/256 |
+| 32K | DFlash2 | 8 | 0.50 | 11.2 | 483 / 769 | 62.8% | 115.6 | +5.7% | 256/256 |
+| 128K | MTP | 3 | — | 47.1 | 657 / 1,738 | 37.8% | 100.3 | — | 256/256 |
