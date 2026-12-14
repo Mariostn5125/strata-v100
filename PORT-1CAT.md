@@ -269,3 +269,12 @@ Offline mapping.py checked 17,280 Q4_K sub-block reads, first row of
 experts 0, 127 and 255 in the 120 trunk matrices, comparing scalar and
 vector byte offsets. All matched. Simulated W2 writer indices for group
 sizes 1–32 were unique and covered each tile. Neither replaces GPU parity.
+
+## Controlled RAM repeats
+
+09:03 UTC. final (P + HC + W2), four benchmark passes, matched 1,536 IDs.
+Mean story / code / think was 131.00 / 179.16 / 183.72, short and long
+prefill 3107.80 / 3236.28. Fixed-output throughput +2.37% over base.
+Recheck against base3. The next HC experiment uses two rows per warp
+in down and unrolls the independent rows in up to overlap K=128 loads.
+The two grids currently have just 72 and 128 blocks for 80 SMs.
