@@ -318,7 +318,9 @@ fused dense tensors, drops the MTP block and changes header fields. To isolate t
 experts, the test uses the original GGUF and shared PLE shard in both arms. A private
 llama.cpp loader built against the local `ead0e29` objects takes exactly the 18 Q6_K and
 two Q8_0 replacements from the uniform trunk. It rejects unexpected counts, types or shapes.
-Both models use CPU placement for `per_layer_token_embd`, FP16 KV, flash attention and the
+An idle-priority byte comparison confirmed that the other 100 routed tensors are identical
+across all 15,099,494,400 bytes per file. All 120 offsets point to the named tensors in the
+pack index. Both models use CPU placement for `per_layer_token_embd`, FP16 KV, flash attention and the
 same tokenizer. The original llama.cpp tree is read-only throughout.
 
 `terminal/tools/v100_eval` prepares four inputs. Each contributes 1,280 teacher-forced
@@ -336,9 +338,6 @@ user/assistant pairs. Their casebook history uses paragraph groups from Arthur C
 Both end with the same original interactive station mystery. The two histories share
 their final 30,000 prefix tokens. The test will compare MTP and DFlash2 on the original
 production Unbound target, keeping this experiment distinct from the v1.4 conversion check.
-
-At 02:06 UTC, the comparison tool is built and both prompt lengths are verified offline.
-The GPU window is closed. The private queue polls every 300 seconds.
 
 The long-context runner uses raw `--serve` requests. Its first branch reads the whole prompt
 and checks a 256-token greedy continuation against plain. The next three use matched seeds,
