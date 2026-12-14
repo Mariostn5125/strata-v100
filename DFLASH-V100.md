@@ -142,6 +142,26 @@ under `build-v100` pending measurement.
 | sql | 256/256 | 111/206 |
 | science | 256/256 | 128/217 |
 
+### df7c35 greedy comparison (pass)
+
+| Prompt | Identical prefix | Accepted / offered |
+| --- | ---: | ---: |
+| code | 256/256 | 143/228 |
+| story | 256/256 | 106/206 |
+| think | 256/256 | 199/248 |
+| sql | 256/256 | 111/208 |
+| science | 256/256 | 128/218 |
+
+### df8base greedy comparison (pass)
+
+| Prompt | Identical prefix | Accepted / offered |
+| --- | ---: | ---: |
+| code | 256/256 | 144/232 |
+| story | 256/256 | 106/208 |
+| think | 256/256 | 202/254 |
+| sql | 256/256 | 111/205 |
+| science | 256/256 | 128/218 |
+
 ## Sampled decode on the V100 host
 
 Each cell gives mean decode tok/s, then accepted / offered across both calls and the pooled acceptance rate. Includes suffix lookup. The JSONL retains both repeats and the separate prefill tests.
@@ -154,6 +174,9 @@ Each cell gives mean decode tok/s, then accepted / offered across both calls and
 | df8c35 | 197.4 · 714/1132 (63.1%) | 120.0 · 381/832 (45.8%) | 224.8 · 762/1080 (70.6%) |
 | df5c35 | 185.4 · 664/998 (66.5%) | 127.2 · 414/819 (50.5%) | 200.7 · 701/995 (70.5%) |
 | df7c35 | 191.8 · 697/1121 (62.2%) | 126.0 · 409/813 (50.3%) | 227.1 · 763/1059 (72.0%) |
+| df6c50 | 193.1 · 674/937 (71.9%) | 123.3 · 362/571 (63.4%) | 223.2 · 741/966 (76.7%) |
+| df6c20 | 182.9 · 691/1288 (53.6%) | 124.3 · 449/1218 (36.9%) | 224.6 · 759/1098 (69.1%) |
+| df6c35bf | 200.6 · 710/1075 (66.0%) | 122.0 · 388/813 (47.7%) | 218.1 · 734/987 (74.4%) |
 
 ## Drafter acceptance excluding suffix lookup
 
@@ -179,3 +202,22 @@ Subtracting the engine’s suffix counters from each request isolates the named 
 | df7c35 | code | 195.5, 188.2 | 1024 | 688/1099 | 62.6% |
 | df7c35 | story | 126.0, 126.0 | 1024 | 395/799 | 49.4% |
 | df7c35 | think | 225.3, 228.8 | 1024 | 762/1052 | 72.4% |
+| df6c50 | code | 202.2, 184.1 | 1024 | 658/901 | 73.0% |
+| df6c50 | story | 120.7, 125.9 | 1024 | 350/554 | 63.2% |
+| df6c50 | think | 230.0, 216.5 | 1024 | 724/946 | 76.5% |
+| df6c20 | code | 181.8, 183.9 | 1024 | 688/1275 | 54.0% |
+| df6c20 | story | 124.8, 123.9 | 1024 | 439/1205 | 36.4% |
+| df6c20 | think | 221.7, 227.4 | 1024 | 758/1093 | 69.4% |
+| df6c35bf | code | 197.0, 204.1 | 1024 | 708/1065 | 66.5% |
+| df6c35bf | story | 123.3, 120.7 | 1024 | 376/799 | 47.1% |
+| df6c35bf | think | 221.1, 215.1 | 1024 | 729/973 | 74.9% |
+
+## Comparison to MTP
+
+- Code peaked at 200.6 tok/s with df6c35bf versus 168.2 for MTP (+19.2%).
+- Story peaked at 127.2 tok/s with df5c35 versus 119.2 for MTP (+6.7%).
+- Think peaked at 227.1 tok/s with df7c35 versus 179.6 for MTP (+26.5%).
+
+These are short sampled runs. Small differences may reflect sampling noise.
+
+The private launch file \`./cfg/best.json\` uses df7c35, the highest mean percentage change across the three workloads among DFlash2 runs. Its greedy comparison passed.
