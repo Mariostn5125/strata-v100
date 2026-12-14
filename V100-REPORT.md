@@ -2,6 +2,15 @@
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
 
+## Deployment choice
+
+Use the serve layer in `./terminal` with **one** of these configs under `$MODELS/unbound14-pack/`. Both specify port 8091 for an operator-controlled deployment. Only private copies ran on port 8097. The existing service, binary and production config were left untouched.
+
+- **Recommended for one active chat** — `strata-v100-unbound14-262k.json` uses DFlash2 spec 8, confidence 0.35, int8 KV entirely on the GPU and direct SSD PLE. At 256,000 input tokens, story averaged 121.25 tok/s and code 157.95. Minimum free VRAM was 5,418 MiB.
+- **When two simultaneous chats are required** — `strata-v100-unbound14-262k-batch2.json` uses MTP spec 3 with --batch-mtp, the corrected Volta chunking option and 65,536 resident KV cells per session. Both slots allow 262,144 tokens. Minimum free VRAM was 4,674 MiB. Expect about 7.74 GiB of pinned host KV. STRATA_BATCH_DECODE_SHARE=0 pauses one stream while the next prompt loads, roughly 98 seconds for a second 256,000-token input here. Prefer the one-slot config for latency-sensitive work.
+
+**Scope of exactness** — The reference is unmodified main on the previously prepared v1.4 uniform GGUF pack. Preparing that pack requantized 20 of 120 routed tensors. The ID checks establish parity on that pack only. The original mixed-type source GGUF is outside this comparison. The first batch trials below failed extra long-prompt checks. Use only the corrected two-slot results for deployment.
+
 ## Preparation
 
 Merged . dflash-sm70 at ffee9ef9a, merge commit de2048b2b. Both repos share 68d642db5. The combined CUDA 12.8 sm_70 Release build is build-fast-dflash/strata, SHA-256 849f3a7ce5381e8ce4e781dd5a0f551ca711b676309183322efd616b0f370918. All seven terminal DFlash2 tests passed. The previous binary and RAM configuration were preserved for comparison. Tests use ./cfg/gguf/follow.py, port 8097, private logs, the host grant and /run/gpu.lock. The driver requires an empty nvidia-smi compute PID list before starting a server. NVML samples free and used VRAM every 200 ms during each run with a stop guard at 2850 MiB.
@@ -129,7 +138,42 @@ The MTP run with slot drafts (ctxequal) matched **8,192/8,192** paired IDs again
 
 The batch executable is build-fast-dflash/strata-eq2, SHA-256 50f265042282b0cf1da1085b7c72802f8a4eb0572d4ddce8feb90bccc9453b19. It uses the two compile and link commands for generate.cpp from Ninja with a separate object and output name. The tested source is identical to the committed generate.cpp. All libraries and CUDA objects are shared with the one-slot build. For a fresh build from this branch the ordinary strata target includes the option.
 
-# GGUF v1.4 · main strata program on the V100 host
+### Final two-slot results with matched output
+
+Each mode below matched **8,192/8,192** paired IDs and **1,280/1,280** fixed IDs. That covers two complete passes of story and code, including 256,000 prompt tokens **per client**. No differing index. The test measures fill and short continuations, without testing retrieval quality or an entire 262,144-token generation. The 200 ms VRAM samples were always above the 2.5 GB floor.
+
+| Two-slot mode | Peak MiB | Min free MiB | Short total | 32 Ki total | 128 Ki total | 250 Ki total |
+|---|---:|---:|---:|---:|---:|---:|
+| ctxequalplain, no slot drafts |27941|4826|154.11|133.39|117.68|103.92|
+| ctxequal, --batch-mtp |28093|4674|181.23|149.10|126.93|105.02|
+| ctxequaldf, DFlash2 per slot |28545|4222|169.40|147.90|125.41|103.09|
+
+| Mode and input | Pair prompt tok/s | Story tok/s | Code tok/s | Both first IDs by s | Wall s |
+|---|---:|---:|---:|---:|---:|
+| No slot drafts short | — |77.02|77.09|0.48|7.12|
+| No slot drafts 32 Ki |3063.10|66.69|66.70|21.40|29.13|
+| No slot drafts 128 Ki |2855.49|58.81|58.87|91.80|100.76|
+| No slot drafts 250 Ki |2609.67|51.91|52.01|196.19|206.52|
+| MTP short | — |83.98|97.25|0.49|6.31|
+| MTP 32 Ki |3072.31|70.05|79.04|21.33|28.50|
+| MTP 128 Ki |2846.65|58.44|68.49|92.09|101.00|
+| MTP 250 Ki |2605.10|47.84|57.17|196.54|207.32|
+| DFlash2 short | — |70.53|98.87|0.45|6.98|
+| DFlash2 32 Ki |3066.52|59.96|87.94|21.37|28.92|
+| DFlash2 128 Ki |2858.99|47.93|77.48|91.69|100.65|
+| DFlash2 250 Ki |2610.05|40.68|62.42|196.16|207.18|
+
+Select MTP for two streams. Aggregate gains over no slot drafts were 17.6%, 11.8%, 7.9% and 1.1%. At 250 Ki the three totals are within noise. DFlash2 is faster for the code stream and slower for story. Its initial SSD probe warned at 14,355 rows/s, though the measured long prompt rates stayed close to the other two arms. Repeated archive content can benefit from the bounded PLE row cache. Measure with the actual SSD workload before extrapolating these rates to arbitrary text.
+
+### Audit trail
+
+- Test drivers, fixtures and evidence are in ./cfg/gguf. follow.py and longref.py generated the configs. strand.py recorded raw IDs and times. Labels above identify .json, .raw, .loads, .mem, .engine.log and .run files as applicable. verify.py checks the five fixed prompts. exact_pair.py compares to ctxref and ctxrefcode. pair_report.py reports concurrent rates, with streams identified by distinct leading IDs. The 32K bench.py records are in results.jsonl.
+- verifydeploy.py verified the deployment files against ctxdf, ctxdfcode and ctxequal. The one-slot JSON SHA-256 is b4ced9ce84a80999d39ca934d62a392ad8cc10e5d207d0fbe2502bcf15d2154a. The two-slot JSON SHA-256 is 8e84cb20a0cdf93b2378e6e3be3640d3b4789a74a010ec404e4ab258880aacdf.
+- v100-opt.patch is relative to 8d87588f9. The complete diff from origin/main 68d642db5 is ./cfg/gguf/v100-fast-dflash-full.patch. Generated launch files and model data live outside git.
+
+# Archive · GGUF v1.4 · main strata program on the V100 host
+
+The following numbers were taken with RAM PLE on v100-strata-main. The file named strata-v100-unbound14-fast.json in this history now specifies direct SSD I/O. Use the 262K configs above for deployment.
 
 ## Final GGUF result · 14 Dec 2026 UTC
 
