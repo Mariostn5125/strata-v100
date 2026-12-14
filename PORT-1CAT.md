@@ -482,3 +482,21 @@ output. These last ratios say little about the cost of synchronization.
 The biggest potential savings are avoiding whole draft or verify rounds
 and reducing the cost of the HC projections. Low effective bandwidth
 alone does not show a particular memory optimization will help.
+
+## D and E · Controls, 10:06 UTC
+
+No rp_real fixtures were available in the test paths. makerp.py builds
+three synthetic multi-turn roleplay chats with recurring names, locations
+and phrases. tide, inn and watch are harbor, family inn and railway scenes
+with 504, 506 and 480 messages respectively. Each renders to 32,504 input
+IDs in Strata's template, the 32,768 limit less 256 requested IDs and the
+server's eight-token margin. Different histories precede each request.
+rp8d uses 8d87588f9 for the raw reference, ref3 the release executable.
+
+Strata's --spec 3 means a verifier window containing an anchor and at most
+two MTP predictions. The default suffix minimum is three and occasional
+lookup windows can reach 12. D uses --spec 6 to allocate up to five actual
+MTP drafts. STRATA_V70_ROLL starts at two candidates. It updates a ring of
+16 MTP rounds, excludes lookup rounds, and changes both production and
+verification before the next step. Mode 1 uses 46/60/75/87% acceptance
+thresholds and mode 2 uses 35/70/83/92%. Depth is reset per request.

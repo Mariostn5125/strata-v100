@@ -155,6 +155,7 @@
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/draft_vocab.hpp"
 #include "strata/spec/window_rule.hpp"
+#include "strata/spec/rolling_mtp.hpp"
 #include "strata/spec/ubtree.hpp"
 #include "strata/spec/draft_source.hpp"
 #include "strata/spec/suffix_drafter.hpp"
@@ -24867,6 +24868,16 @@ int main(int argc, char** argv) {
                 return 1;
             }
 #endif
+            static const int roll_mode = [] {
+                const char* v = std::getenv("STRATA_V70_ROLL");
+                return v ? std::atoi(v) : 0;
+            }();
+            const bool roll = (roll_mode == 1 || roll_mode == 2) && use_mtp && !use_df2 && !mtp.prob() &&
+                              !spec_cost && !dc_learning && !pl_ran && o.batch == 0 && o.pipeline_windows < 2 &&
+                              S_mtp == 6 && mtp.max_t() >= 6;
+            strata::spec::RollingMtp rolling;
+            int roll_rows = S_mtp;
+            int roll_hist[5] = {};
             while (!pl_ran && !cancelled && produced_n < cap_now()) {
                 int T = 1;
                 policy.set_context(p);
@@ -24919,12 +24930,12 @@ int main(int argc, char** argv) {
                     T = proposal.T; from_sfx = proposal.from_sfx;
                     if (first_window && merge_T > 0) T = merge_T;   // STRATA_ADMIT_MERGE_FIRST: the prompt's last tokens ride in this window
                 } else {
-                    T = draft_on ? S_mtp : 1;   // no drafter: one token a round unless a lookup draft fires
+                    T = draft_on ? (roll ? roll_rows : S_mtp) : 1;   // no drafter: one token a round unless a lookup draft fires
                     {   // the window rule of this request's ACTIVE source (spec/window_rule.hpp), as in the CLI loop: the MTP chain's cost rule
                         // and probabilities do not govern DFlash2's candidates, though the MTP may stay loaded beside it
                         strata::spec::WindowRuleIn wr;
                         wr.use_mtp = use_mtp; wr.draft_on = draft_on; wr.df2_active = req_df2; wr.spec_cost = spec_cost; wr.first_window = first_window;
-                        wr.chain_rows = chain_rows; wr.cap = S_mtp; wr.start = T; wr.spec_min_p = req_spec_min_p;
+                        wr.chain_rows = chain_rows; wr.cap = roll ? roll_rows : S_mtp; wr.start = T; wr.spec_min_p = req_spec_min_p;
                         wr.draft_conf = o.draft_conf; wr.dprob = dprob.data();
                         T = strata::spec::choose_window(wr);
                     }
@@ -25384,6 +25395,15 @@ int main(int argc, char** argv) {
                     if (tp_end == nullptr || !df2.context(tp_end, a + 1, p, err)) { if (adapt_thr.joinable()) adapt_thr.join(); std::printf("ERR %s\n", err.c_str()); return 1; }
                 }
 #endif
+                // Set the cap before launching any MTP step, and use that same
+                // cap when verifying its candidates on the next iteration.
+                if (roll && !eos && produced_n < cap_now()) {
+                    if (timed_round && !from_sfx) rolling.observe(T_mtp - 1, a);
+                    const int depth = rolling.depth(roll_mode);
+                    ++roll_hist[depth - 1];
+                    roll_rows = depth + 1;
+                    mtp.set_max_drafts(depth);
+                }
                 const GatedDraftLimit draft_limit(mtp, gated_proposal, S_mtp, p + a + 1, o.max_context);
                 const bool drafted = !draft_on || eos || produced_n >= cap_now() ||
                                      (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : mtp.draft_long(T, outv.data(), p, a, drafts.data(), err, dprob.data(), (float) req_spec_min_p,
@@ -25476,6 +25496,11 @@ int main(int argc, char** argv) {
                 }
                 x = outv[(size_t) a];
                 p += a + 1;
+            }
+            if (roll) {
+                mtp.set_max_drafts(S_mtp - 1);
+                std::fprintf(stderr, "strata serve: rolling MTP depths 1..5: %d %d %d %d %d\n",
+                             roll_hist[0], roll_hist[1], roll_hist[2], roll_hist[3], roll_hist[4]);
             }
             // GEN hold=N:ID reached (ID not emitted): the server wraps up the thinking or asks for more
             // (a --batch admission is a GEN of one token whose hold may be that one token: the slot must not start then)
