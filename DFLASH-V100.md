@@ -529,3 +529,15 @@ matched independent dequantization for every row. The int8 test kept each real
 gate and down matrix, encoding an exactly representable up matrix in the two
 formats. All 37 output rows (one full tile and five remaining entries) matched
 bit for bit. These checks isolate the kernels from cross-engine numerical drift.
+
+### Original-GGUF reference
+
+Both llama.cpp arms load the v1.4 first shard and the shared PLE second shard. The
+second arm replaces all 120 routed tensors with the corresponding tensors in the
+new trunk. The private loader checks type, shape and count. We compared the first
+full FP32 distributions at 69 fixed prefixes (five chat prompts and 16 lengths
+from 32 to 1,024 on each of story, roleplay, Python and reasoning). All 69 ×
+248,320 logits matched byte for byte. Mean, p99 and maximum KL were **zero** and
+top-1 was **69/69**. The first 16 greedy tokens matched on all five chat prompts
+(80/80). This isolates weight preservation with the runtime fixed. The following
+cross-engine test also exercises Strata's forward pass.
