@@ -3056,8 +3056,8 @@ __device__ __forceinline__ void q8_load4blocks_warp(const uint8_t* base, int lan
     }
 }
 
-template <int T, int RPW = Q8_RPW, bool Wide = false>
-__global__ void __launch_bounds__(THREADS, Wide ? 2 : (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_kernel(GrMulti m, float* __restrict__ part,
+template <int T, int RPW = Q8_RPW>
+__global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_kernel(GrMulti m, float* __restrict__ part,
                                                                                           float* __restrict__ ssg) {
     constexpr int P = pow2_ceil(T);
     constexpr int RG_ = LR / (WARPS * RPW);
@@ -3105,8 +3105,7 @@ __global__ void __launch_bounds__(THREADS, Wide ? 2 : (T <= 4) ? 4 : 3) gr_down_
         ssg[t * Q8_NKC + kc] = s;
     }
     if (nrows == 0) return;
-    constexpr int row_unroll = Wide ? RPW : 1;
-#pragma unroll row_unroll
+#pragma unroll 1
     for (int r = 0; r < RPW; ++r) {
         if (r >= nrows) break;
         uint32_t qs[Q8_SPB];
@@ -3145,8 +3144,8 @@ __global__ void __launch_bounds__(THREADS, Wide ? 2 : (T <= 4) ? 4 : 3) gr_down_
     }
 }
 
-template <int T, int UCOLS, bool Wide = false>
-__global__ void __launch_bounds__(THREADS, Wide ? 2 : (T <= 4) ? 4 : 3) gr_up_q8_split_v2_kernel(GrMulti m) {
+template <int T, int UCOLS>
+__global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_up_q8_split_v2_kernel(GrMulti m) {
     constexpr int P = pow2_ceil(T);
     constexpr int RPW_U = HC * UCOLS / WARPS;
     static_assert((HC * UCOLS) % WARPS == 0 && RPW_U >= 1 && (LR % 4) == 0 && (LR / 4) <= THREADS && (T * UCOLS) <= THREADS,
@@ -3169,8 +3168,7 @@ __global__ void __launch_bounds__(THREADS, Wide ? 2 : (T <= 4) ? 4 : 3) gr_up_q8
         }
     }
     __syncthreads();
-    constexpr int row_unroll = Wide ? RPW_U : 1;
-#pragma unroll row_unroll
+#pragma unroll 1
     for (int qq = 0; qq < RPW_U; ++qq) {
         const int r = warp + qq * WARPS;
         const int c = r / UCOLS, dd = r - c * UCOLS, i = c * N + d0 + dd;
@@ -4870,33 +4868,12 @@ template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cud
         const char* v = std::getenv("STRATA_GR_Q8_UP_MODE");
         return (v && std::atoi(v) == 2) ? 2 : 1;
     }();
-    bool ts = (ts_env >= 0) ? (ts_env != 0) : hc_q8_sm80_fast();
-#if defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
-    // Decouple the HC butterfly from dense MMVQ. The unrolled Q8_0
-    // projections require STRATA_TSUM=0, but HC uses separate weights.
-    static const int hc70 = [] {
-        const char* v = std::getenv("STRATA_V70_HC");
-        return v ? std::atoi(v) : 0;
-    }();
-    bool wide = false;
-    if (hc70 && !ts) {
-        int device = 0, major = 0, minor = 0;
-        ts = cudaGetDevice(&device) == cudaSuccess &&
-             cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device) == cudaSuccess &&
-             cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device) == cudaSuccess &&
-             major == 7 && minor == 0;
-        wide = ts && hc70 == 2 && T <= 4;
-    }
-#endif
+    const bool ts = (ts_env >= 0) ? (ts_env != 0) : hc_q8_sm80_fast();
     const bool pfs = (pfs_env >= 0) ? (pfs_env != 0) : hc_q8_sm80_fast();
     if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0, (void*) st);
     if (ts && pfs) launch_down_fast_pfs<T>(m, part, ssg, st);
     else if (ts) {
 #if !defined(__HIPCC__)
-#if defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)
-        if (wide && down_mode == 2) gr_down_q8_sm70_v2_kernel<T, 2, true><<<dim3(LR / (WARPS * 2) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
-        else
-#endif
         if (down_mode == 2) gr_down_q8_sm70_v2_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
         else if (down_mode == 1) gr_down_q8_sm70_kernel<T, 4, true><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
         else gr_down_q8_fast_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
@@ -4922,10 +4899,6 @@ template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cud
             switch (up_cols) {
                 case 16:
 #if !defined(__HIPCC__)
-#if defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)
-                    if (wide && up_mode == 2) gr_up_q8_split_v2_kernel<T, 16, true><<<N / 16, THREADS, 0, st>>>(m);
-                    else
-#endif
                     if (up_mode == 2) gr_up_q8_split_v2_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
                     else gr_up_q8_split_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
 #else

@@ -653,6 +653,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
     }
 
     auto load_w = [&](int st, uint32_t (&r)[I8NR<T>]) {
+#if !defined(__HIPCC__)
         if constexpr (VOLTA) {
             // Gate/up and down are 16-byte aligned, including each 144-byte
             // superblock. Retain the original low/high nibble assignment.
@@ -669,7 +670,10 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
                 r[4 * i] = data[i].x; r[4 * i + 1] = data[i].y;
                 r[4 * i + 2] = data[i].z; r[4 * i + 3] = data[i].w;
             }
-        } else i8_load<T>(blob, woff, st, r);
+            return;
+        }
+#endif
+        i8_load<T>(blob, woff, st, r);
     };
     auto store_w = [&](int b, int st, const uint32_t (&r)[I8NR<T>]) {
         uint32_t q[8], w[I8NW<T>];

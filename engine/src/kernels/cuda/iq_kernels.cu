@@ -6937,66 +6937,6 @@ __global__ void __launch_bounds__(NT) native_down_lds_kernel(const unsigned long
 // bitwise the separate kernels' hq, two launches fewer per call.
 // Hoists Split<TG>::load outside the per-entry loop (j = 0..NTC-1) so multi-token verify hits decode weights ONCE
 // instead of NTC times, and supports all Unsloth K-quants, Q8_0, IQ*, Q2_0, and NVFP4 with exact tail scales.
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-// Four 32-row W2 tiles per block. Stage four contiguous Q8_1 rows,
-// reuse the Q4_K codes across entries and coalesce the scattered stores
-// within each destination row. A 512-value dot is one item per lane.
-__global__ void __launch_bounds__(256, 2)
-q4_down_v70(const unsigned long long* __restrict__ ptr, const int32_t* __restrict__ start,
-            const int32_t* __restrict__ count, const int32_t* __restrict__ index,
-            const block_q8_1* __restrict__ src, NativeExpertLayout layout, float* __restrict__ dst) {
-    constexpr int rows = 128;
-    const int g = blockIdx.y;
-    if (g >= *count) return;
-    const int end = start[g + 1];
-    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
-    const int first = blockIdx.x * rows;
-    const auto* blob = reinterpret_cast<const uint8_t*>(ptr[g]);
-    const auto* weights = reinterpret_cast<const block_q4_K*>(blob + layout.down_off);
-    __shared__ int data[4][16 * 9];
-    __shared__ float result[4][rows];
-    for (int base = start[g]; base < end; base += 4) {
-        const int n = min(4, end - base);
-        for (int j = 0; j < n; ++j) {
-            const auto* x = reinterpret_cast<const int*>(src + (base + j) * 16);
-            if (tid < 16 * 9) data[j][tid] = x[tid];
-        }
-        __syncthreads();
-        auto compute = [&](auto width) {
-            constexpr int N = decltype(width)::value;
-            const int iqs = 2 * (lane & 15);
-#pragma unroll 1
-            for (int p = 0; p < 8; ++p) {
-                const int r = warp + p * 16;
-                const int k = (first + r) * 2 + lane / 16;
-                const auto u = S27<12>::load(weights, k, iqs);
-                const auto v = S27<12>::load(weights, k + 16, iqs);
-#pragma unroll
-                for (int j = 0; j < N; ++j) {
-                    const auto* x = reinterpret_cast<const block_q8_1*>(data[j]) + 8 * (lane / 16);
-                    const float a = warp_sum(S27<12>::apply(u, x, iqs));
-                    const float b = warp_sum(S27<12>::apply(v, x, iqs));
-                    if (!lane) {
-                        result[j][r] = a;
-                        result[j][r + 8] = b;
-                    }
-                }
-            }
-        };
-        switch (n) {
-            case 1: compute(std::integral_constant<int, 1>{}); break;
-            case 2: compute(std::integral_constant<int, 2>{}); break;
-            case 3: compute(std::integral_constant<int, 3>{}); break;
-            default: compute(std::integral_constant<int, 4>{}); break;
-        }
-        __syncthreads();
-        for (int j = tid; j < n * rows; j += 256)
-            dst[index[base + j / rows] * 2048 + first + j % rows] = result[j / rows][j % rows];
-        if (base + 4 < end) __syncthreads();
-    }
-}
-#endif
-
 // STRATA_GU_NT512: native_gu_fused_kernel and native_down_lds_kernel with 16 warps a block (512 threads) for the K-quant / Q8_0 experts of an n_embd 2048 model (Qwen4-35B-A3B's Unsloth GGUFs):
 // the same per-row arithmetic, so the logits are bit-identical; 1 = on, 0 = off, unset = on for compute capability 12.0 and 8.9 (decode, interleaved A/B, 5 pairs each, 5/5 faster: RTX 5090 UD-Q4_K_XL +4.6 %,
 // UD-Q6_K_XL +8.4 %; RTX 4090 +1.9 % / +6.1 %), off elsewhere (the other cards are not measured).  Decided per card (the card the calling thread is on).
@@ -8096,9 +8036,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                               L.d_type == 22 || L.d_type == 23 ||
                               L.d_type == 42 || L.d_type == 40 || (L.d_type == 20 && !gfx1151_exp8(dev_d)));
     if ((em0d == 7 || em0d == 8) && lds_down_ok) {
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-        static const bool down70 = i8_env_int("STRATA_V70_W2", 0) == 1;
-#endif
         const dim3 gl((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) cap_groups);
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
 #define STRATA_DOWN_LDS_PDL(T) launch_pdl(native_down_lds_kernel<T>, gl, dim3(256), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out)
@@ -8116,14 +8053,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                 default: break;
             }
 #undef STRATA_DOWN_LDS_PDL_512_COLD
-        } else
-#endif
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-        if (down70 && fused_gu && !w64_tc_gu_done && L.gu_type == 12 && L.d_type == 12 &&
-            L.n_embd == 2048 && L.n_ff == 512 && L.d_row == 288 && cap_groups <= 32 &&
-            !gu_nt512() && i8_volta().on) {
-            q4_down_v70<<<dim3(16, unsigned(cap_groups)), 256, 0, s>>>(
-                grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         } else
 #endif
         if (gu_nt512() && L.n_embd == 2048 && (L.d_type == 8 || L.d_type == 12 || L.d_type == 13
