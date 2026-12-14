@@ -83,3 +83,70 @@ thread. Q with four columns uses 40 / 72 (K=2048 / 4096), G 95 for each
 variant, R 24, W13 128, W2 70 and P 118 / 116 (gate-up / down). All these
 instances have zero stack and local bytes. This checks code generation only.
 The GPU grant was still closed at 06:49:43. No throughput or parity result yet.
+
+## Fast build profile · 07:03–07:05 UTC
+
+Nsight Systems, graph-node tracing, base.bin, config base.json, no engine edits.
+pro.nsys-rep, pro.sqlite, pro.ids, trace.py and roof.py are in the test directory.
+The story had 61 input IDs and 96 generated. The range after ID 1 covers
+95 tokens, 762.74 ms and 46 verifier rounds (42 three-row and four four-row).
+All 52,512 GPU kernels in that interval have graph node IDs. The engine
+reported 10,240 resident experts and a zero-doorbell verifier. No uncovered
+decode kernel calls to capture were found. GPU times below sum kernel
+durations including stream overlap and tracing overhead.
+
+**Bandwidth convention.** Effective decimal GB/s is useful tensor bytes divided
+by traced kernel nanoseconds. Compare to 900 GB/s. These are estimates of
+useful bandwidth, not hardware DRAM counters. Use one weight read per
+matrix per launch (Q8_0 is 34 B/32, HC branches each have 8192 × 256
+weights). Count each expert once per active group. The trace has grid
+capacity but no actual routing IDs, so the Q4_K range spans 8 distinct
+experts to the full 24 or 32. The 92 draft IQ4_NL calls are separate.
+For GDN count state reads and, for commit, writes. Small reductions and
+gathers have low useful bandwidth even when shuffles or latency dominate.
+
+| Decode family | µs/output ID | GB/s | % of 900 |
+|---|---:|---:|---:|
+| q8_v70 dense |1244.7|532.7|59.2|
+| native_gu_fused Q4_K |773.7|236–729|26–81|
+| gr_up_q8 |740.7|116.5|12.9|
+| native_small_mmvq single-column head |643.8|812.8|90.3|
+| gr_down_q8 |597.2|144.5|16.1|
+| native_down_lds Q4_K |525.1|174–537|19–60|
+| native_mmvq_multi shared projections |339.1|~194|21.5|
+| q8_v70 verifier head |322.5|811.2|90.1|
+| route_and_plan_256x8_m4, 3-row logits and selections |242.2|0.3|0.03|
+| gdn_step_norm_multi |183.9|165.6|18.4|
+| native_quantize_q8_1, FP32 in and Q8_1 out |178.2|15.1|1.7|
+| attn_chunk_pre75, Q alone (1,980 queries × 16 × 256 × 4 bytes) |150.1|≥2.3|≥0.25|
+| bf16_f32_mmvf_multi_aux_cta, router weights |149.9|136.0|15.1|
+| gdn_ab_multi, alpha and beta weights |134.8|28.3|3.1|
+| wait_flag_ge, host wait |102.3|—|—|
+| gdn_step_commit_layers |89.0|684.9|76.1|
+
+Prompt measured from dispatch to first output, 4,197 IDs, 4,192 in the
+bulk pass. For the grouped kernels, 40 × 4,192 × 8 expert entries divided
+by 48 bounds the tile count below, and 35,757 launched x blocks bound it
+above. Attention counts only Q and output because sparse selected KV
+lengths aren't in the trace. GDN counts h, gate, beta and output.
+GEMM calls have different problem sizes and padding. No byte count was
+inferred from their grid size alone.
+
+| Prompt family | µs/input ID | GB/s | % of 900 |
+|---|---:|---:|---:|
+| i8_kernel Q4_K gate/up |89.1|88–113|9.8–12.5|
+| i8_kernel Q4_K down |43.1|91–117|10.1–13.0|
+| prompt_attn_v70 |36.4|≥9|≥1|
+| CUTLASS Kernel2 |25.7|—|—|
+| gdn_rec_cols_pipe |25.5|≥58|≥6.4|
+| volta_s884gemm_fp16_256x128 |14.6|—|—|
+| gr_write_norm_rs, R read/write and 16-bit image |13.3|≥478|≥53|
+| bf16_to_f16 |11.9|~566|63|
+| block_scores_thread |10.9|—|—|
+| gr_mix_r, R and gate reads |9.0|≥590|≥65.6|
+
+Both vocabulary paths already exceed 90% by useful weights. The fast config
+disables TSUM to enable q8_v70. This also dispatches the basic HC kernels.
+Trial HC (e415870d2) allows the existing sm_70 split up and down reductions
+independently. The warp GDN trial will affect verifier reads. The traced
+batched commit already uses a different, high-throughput kernel.
