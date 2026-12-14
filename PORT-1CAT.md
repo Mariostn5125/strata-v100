@@ -46,7 +46,7 @@ Prefill was stable at 3080.41 → 3090.00 (3,274) and 3232.07 → 3233.50
 Across adaptive requests with more than 20 draft rounds, actual lengths
 1–5 occurred 3,533 / 5,367 / 2,672 / 1,573 / 342 times. The policy spends
 fewer drafts on prose and uses longer runs on predictable continuations.
-No extra lookup switch beat noise in the fixed comparison. See the
+No extra lookup switch beat noise with fixed or adaptive MTP. See the
 follow-up sections below for the two profiles, rejected ports and trials.
 
 ## Initial port at d4806a67e · 2026-12-14 10:00 UTC
@@ -763,3 +763,63 @@ The engine tree matches 4051e06f8. stopping.bin and build-1cat/strata
 both hash to ec3c8eb343a4e2fb83fb1cf47d9d0eb8d802d23e07a66e2d5ffc7fcfd3ae833f
 (SHA-256). Host window_rule_test passed. All other code paths keep
 their existing launch settings. The hardware tests cover the V100 host only.
+
+### E · Chaining with adaptive MTP and final selection, 13:26 UTC
+
+e_stopchain ran on the selected stopping.bin with --lookup-max-t 12,
+--lookup-chain 3 and --lookup-chain-min 3. It passed all 4,096 IDs.
+Two bench.py passes gave 133.05 / 181.43 / 185.00, a change of +0.14% /
+−0.20% / −1.19% vs adaptive alone. Across eight long replies Strata
+accepted 8 of 25 chained proposals. The harbor and inn replies accepted
+none. The slight additional throughput does not meet the 3% threshold.
+
+| Lookup test, greedy tok/s | tide | inn | watch | call | Four chats |
+|---|---:|---:|---:|---:|---:|
+| Fixed 3, e_ref |127.60|118.45|114.75|119.95|120.01|
+| Fixed 3, consensus |128.00|119.00|115.45|119.85|120.40|
+| Fixed 3, chain |127.35|118.50|115.30|120.95|120.37|
+| Fixed 3, eight-row limit |127.60|118.65|114.85|119.80|120.05|
+| Adaptive, original suffix |130.02|122.82|119.67|127.67|124.92|
+| Adaptive, chain |130.00|123.15|120.30|127.95|125.23|
+
+**Keep D with the original suffix settings.** Adding the chain changed
+four-chat speed by +0.25%. No E switch is in best.json. That file matches
+both d_stop launches and strace70 except for the private log name.
+The original fixed release remains available in release.json.
+
+### Follow-up reproduction on the V100 host
+
+Scripts, configs, .ids and .rp logs are in ./cfg.
+The raw speed log is results.jsonl. Inspect without a GPU
+using the commands below. The fixed comparison includes all eight passes.
+The E table uses the contemporaneous e_ref control for the fixed sweep.
+
+```bash
+cd ./cfg
+python3 aggregate.py ref3+e_ref+e_repeat d_stop+d_stop2 d_gate+d_gate2
+python3 aggregate.py e_ref e_cons e_chain e_cap
+python3 aggregate.py d_stop+d_stop2 e_stopchain
+python3 samechats.py e_ref+e_repeat d_stop+d_stop2
+python3 checktrace70.py strace70
+python3 strace70-roof.py
+```
+
+For a new run, use fresh d_ labels. de.sh calls run.sh for each start
+and waits for the grant, flock and empty compute list. It records
+the standard six greedy requests, the cold and repeated chats and two
+greedy train runs before bench.py. Keep the shared wanted marker present.
+
+```bash
+cd ./cfg
+touch /run/gpu-wanted
+python3 decfg.py d_newfixed release 3
+python3 decfg.py d_newroll stopping 6 STRATA_V70_ROLL=1
+./de.sh d_newfixed 8 2
+./de.sh d_newroll 8 2
+python3 aggregate.py d_newfixed d_newroll
+```
+
+The cumulative port-1cat.patch in . starts at 8d87588f9.
+The incremental port-1cat-de.patch in the config directory starts at
+d4806a67e. package.sh applies each to a temporary index and compares
+the resulting tree with HEAD. Use only one patch for its matching base.
