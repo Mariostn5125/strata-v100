@@ -25406,19 +25406,24 @@ int main(int argc, char** argv) {
                     if (tp_end == nullptr || !df2.context(tp_end, a + 1, p, err)) { if (adapt_thr.joinable()) adapt_thr.join(); std::printf("ERR %s\n", err.c_str()); return 1; }
                 }
 #endif
-                // Set the cap before launching any MTP step, and use that same
-                // cap when verifying its candidates on the next iteration.
+                // Confidence controls whether to pay for another draft.
+                // Keep the last prediction for verification even if it is uncertain.
+                float chain_floor = (float) req_spec_min_p;
+                int roll_count = 0;
                 if (roll && !eos && produced_n < cap_now()) {
                     if (timed_round && !from_sfx) rolling.observe(T_mtp - 1, a);
                     const int depth = rolling.depth();
-                    ++roll_hist[depth - 1];
-                    roll_rows = depth + 1;
-                    mtp.set_max_drafts(depth);
+                    mtp.set_max_drafts(std::max(2, depth));
+                    chain_floor = std::max(chain_floor, depth <= 2 ? 0.72f : 0.55f);
                 }
                 const GatedDraftLimit draft_limit(mtp, gated_proposal, S_mtp, p + a + 1, o.max_context);
                 const bool drafted = !draft_on || eos || produced_n >= cap_now() ||
-                                     (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : mtp.draft_long(T, outv.data(), p, a, drafts.data(), err, dprob.data(), (float) req_spec_min_p,
-                                                                               nullptr, gated_proposal ? &generation : nullptr));
+                                     (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : mtp.draft_long(T, outv.data(), p, a, drafts.data(), err, dprob.data(), chain_floor,
+                                                                               roll ? &roll_count : nullptr, gated_proposal ? &generation : nullptr));
+                if (roll && drafted && roll_count > 0) {
+                    ++roll_hist[roll_count - 1];
+                    roll_rows = roll_count + 1;
+                }
                 {
                     const Clock::time_point tw3 = Clock::now();
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
