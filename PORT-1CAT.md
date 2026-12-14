@@ -616,3 +616,11 @@ pooled ref3 and e_ref control by 3% with this change alone.
 long chats 127.60 / 118.65 / 114.85 and 119.80 on call. Four-chat
 mean 120.05 vs 120.01 (+0.03%). Reject. No E trial beat noise. Keep
 the original Strata suffix settings with MTP.
+
+10:54 UTC. The independent d_gate2 run passed 4,096 IDs and gave
+129.18 / 183.62 / 185.26 in five passes. Across both adaptive + cutoff
+starts (eight passes total), 129.09 / 183.74 / 185.84, long RP
+126.92 / 121.17 / 116.40 / 124.27. Compare all eight with the same
+number of passes on release (--spec 3). The cold and repeated call
+responses showed 26 of 42 lookup proposals accepted in six windows in
+each d_gate2 pass.
