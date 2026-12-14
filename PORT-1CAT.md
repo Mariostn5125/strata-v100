@@ -1,5 +1,65 @@
 # Qwen4-35B-A3B on the V100 host · 1Cat technique trials
 
+## Final result · 2026-12-14 10:00 UTC
+
+**Keep the grouped Q4_K prompt change only.** No decode candidate
+beat roughly 3% noise on story while preserving the greedy IDs.
+The patch leaves the original decode implementation and all defaults
+in place. On the V100 host, ./cfg/best.json is an exact copy
+of release.json. It runs release.bin on loopback port 8099 with the
+original v1.4 RAM settings plus STRATA_V70_PREFILL=1.
+
+| bench.py mean, tokens/s | 8d87588f9 (base3) | release | Change |
+|---|---:|---:|---:|
+| Story |130.21|129.43|−0.60%|
+| Code |174.99|178.00|+1.72%|
+| Think |179.50|180.90|+0.78%|
+| Prompt 3,274 |2969.28|3066.16|**+3.26%**|
+| Prompt 13,324 |3081.40|3231.02|**+4.86%**|
+
+Four reference and five release passes, two sampled generations per decode
+case per pass. The reference is the fresh four-pass run on the original
+binary. No passes dropped. Short prompt speeds on release ranged from
+2913.3 to 3119.3, so that gain is close to the threshold. All five long
+prompt speeds (3225.6–3234.5) exceeded the reference range (3074.4–3086.9).
+Both runs ended at 24,470 MiB GPU memory used with all 10,240 experts resident.
+The earlier trials that picked up a different launch configuration are
+excluded as detailed under Configuration control.
+
+**Greedy parity passed.** release.ids matches the original base.ids on
+all six input sequences and 1,536 of 1,536 output IDs, 256 per request
+including the 14,481-ID prompt. Greedy story was 128.39 → 130.05 tok/s,
+roleplay 123.15 → 123.40 and all six together 143.32 → 144.02. The sampled
+bench.py cases are speed measurements. They do not establish parity.
+
+The optimization runs only on sm_70 with q4_lite, Q4_K for all three
+expert matrices, 2048 × 512 geometry and the 48-entry tile. Adjacent
+blocks process the same expert and gathered activation tile. Three
+16-byte reads supply the Q4_K data and metadata. Unaligned pointers
+use the scalar loader. The existing per-entry output ownership, SiLU,
+quantization, accumulation order and final reduction remain intact.
+Other types and unsupported launch layouts use the original path.
+
+### Reproduction on the V100 host
+
+The source is on port-1cat. The patch is relative to 8d87588f9.
+The build script and run artifacts are under ./cfg.
+Use the private base.json and best.json to avoid changes to the shared
+launch file. Set the shared request marker and wait for the grant
+before rerunning. Use fresh labels. run.sh takes the exclusive lock,
+checks the grant and compute list and tears down its own server by PID.
+
+```bash
+cd ./cfg
+python3 compare.py base3 release
+./run.sh repeat_base base3 exact 4
+./run.sh repeat_port best exact 5
+```
+
+Raw bench.py passes are in results.jsonl.
+The retained source is c23482332 with subsequent report commits.
+The trace section and experiment log below record all trial decisions.
+
 ## Baseline and acceptance
 
 2026-12-14 06:30 UTC. Started from clean 8d87588f9 on port-1cat.
@@ -64,13 +124,13 @@ Independent trials prepared for the next build, all disabled for the baseline.
 | R | Eight warps per token, 16–32 per window, local top eight then a 64-way merge using original FP32 logits | Reject |
 | W13 | Compute gate/up pairs together and keep SiLU and Q8_1 in the block | Reject |
 | W2 | Four 32-row tiles with coalesced stores to each entry's exclusive output | Below noise |
-| P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Retest clean build |
+| P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Keep |
 
 ## Build checkpoints
 
 06:45 UTC. Baseline base.bin built at 8d87588f9 (engine tree unchanged),
 104,306,760 bytes, SHA-256 c08358b57851d70fca0eadab35f4616559f89c518fa52fcd2f2aa30c7508a66d.
-The best.json copy currently points at that executable. Trial sources are
+The initial best.json copy pointed at that executable. Trial sources are
 f90c3fdbc (Q), 92f79a2d0 (G), f0913b499 (R), 53f7cf28a (W13 and W2
 independently switched) and 05a0598c7 (P). These are experimental commits
 for one build. The launch copies q8, gdn, route, w13, w2 and prompt each
