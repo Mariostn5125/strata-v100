@@ -606,3 +606,8 @@ pass, Strata accepted 0/3, 0/1, 2/4 and 2/4 of the chained proposals.
 Four-chat speed was 120.37 vs 120.01 (+0.30%). The allowed lookup widths
 were 1–5 and 12 so the requested three-token extension was subject to the
 graph and cost policy. Sampled 128.25 / 173.70 / 181.12. Reject.
+
+10:37 UTC. d_floor (fixed --spec 3, --spec-min-p 0.30) matched all
+4,096 IDs. Story / code / think 129.48 / 179.95 / 180.92. RP 128.95 /
+120.35 / 116.20 and 122.40 on call. No sampled or RP result beat the
+pooled ref3 and e_ref control by 3% with this change alone.
