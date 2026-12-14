@@ -506,3 +506,16 @@ offsets, shapes, cumulative layer offsets, blob sizes and tokenizer metadata. It
 compared all 120 routed tensors against the original first shard in 1 MiB chunks.
 **19,633,537,024 of 19,633,537,024 bytes matched**. The neutral 10,240-pair profile
 was regenerated with `make_profile.py` and matched the uniform pack's profile.
+
+### Mixed kernels and dispatch
+
+The sm_70 Release program builds in `build-v100`. The two new GEMV specializations
+run one launch per grouped gate/up pair. All lanes in a block use the same role,
+with that role's block geometry, row stride and multi-entry reduction. The staged
+prompt kernel handles 32 gate and 32 up rows together. Its 8-entry slices use
+separate warps for the two formats and retain Q4_K minimum corrections and both
+Q6_K subscales. The FP16 prompt fallback interleaves rows with distinct dequantizers.
+Layers with equal types keep their existing dispatch. The v7 code bypasses fused
+paths that expect one type for the concatenated matrix.
+
+Offline tests passed for the packer (38/38) and intake (41 passed, one skipped).
