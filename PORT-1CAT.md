@@ -589,3 +589,13 @@ and 119.85 for call. On cold call, consensus improved lookup acceptance
 from 23/38 to 18/22 but accepted five fewer tokens. Reject. Its sampled
 story / code / think was 130.97 / 179.03 / 181.40 over two benchmark passes
 vs e_ref 128.62 / 176.43 / 180.25.
+
+10:32 UTC. d_gate passed all 4,096 IDs. Three passes gave 128.95 /
+183.93 / 186.82 (+0.51% / +3.58% / +3.74% vs ref3). The long chats
+gave 126.90 / 121.15 / 116.30 (121.30) and 124.05 for call. d_floor
+isolates the same 0.30 probability threshold on release with --spec 3.
+d_gate2 repeats the adaptive measurement. A separate d_stop trial tests
+using confidence solely to decide whether to extend the MTP chain,
+verifying the prediction already made before stopping. It permits up to
+two drafts in low-acceptance windows, with 0.72 for extension at low
+acceptance and 0.55 above it.
