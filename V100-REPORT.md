@@ -325,3 +325,15 @@ The all-resident verifier waits on host PLE rows before layer 1. The median wait
 ## Selection for a clean build
 
 The private-buffer retest g14eqmma reached 2622.95 / 3047.80 prompt tokens/s, below g14eq. The extra per-block scale correction did not produce an end-to-end win for Q4_K. Remove the trial MMA, MoE and packed head changes from the final engine, retaining the experiments in git history. g14early (STRATA_VERIFY_EARLY_PLE_FLAG=1) gave 159.00/114.30/162.78 decode and 2946.35/3093.15 prompt. Reject. g14ple (--ple-io ram) gave 167.03/123.60/171.10 decode, +3.15%/+4.15%/+3.73% against g14eq, and 2977.65/3093.75 prompt. These three arms each matched all 1,280 greedy IDs. Check the RAM option against another trace and a fresh binary. The clean build in build-strata-fast uses the same flags as build-strata-base. Restrict the equal-cut option to explicit prefill sizes.
+
+## Decode options on resident prompts
+
+g14profple used the same NVTX boundaries and 46 verifier waits as g14pro. With --ple-io ram, median wait was 4.496 µs (previously 4,108 µs), total wait per output token 11.03 µs (previously 1,733.47 µs). The table stays locked, costing about 13.1 GiB of host memory while running. The observed automatic conversation cache fell to 3,328–4,096 MiB from up to 8,192 MiB. This setting is specific to the RAM and model on the V100 host. The trace is diagnostic, with the speed comparison made by bench.py.
+
+| Arm over g14eq | Code | Story | Think | 3,274 | 13,324 | Interpretation |
+|---|---:|---:|---:|---:|---:|---|
+|g14q8 STRATA_Q8_PACKED=1|164.53|117.88|167.70|2971.65|3084.55|110 matrices, 1275 MiB extra, no gain|
+|g14v70 STRATA_TSUM=0 STRATA_Q8_V70=1|169.62|124.50|179.93|2942.20|3089.30|Unrolled 2–4-column Q8_0 GEMV, +4.76% code and +4.91% story|
+|g14combo same and --ple-io ram|174.12|124.88|178.07|2955.55|3087.75|Retest in clean build|
+
+All three matched 1,280/1,280 IDs. The stock Q8_V70 launcher declines when TSUM is active. The log confirmed the unrolled GEMV ran after overriding both switches. g14ext regenerated the two long references and added a 30,924-token input. Both prior long references reproduced.
