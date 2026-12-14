@@ -190,3 +190,15 @@ prefill. All 1,536 IDs matched. Greedy generation time over all six
 requests improved by 2.42% in throughput. Sampled story +1.31%. HC alone
 does not clear the threshold. Compare individual HC kernel times in a
 second trace before evaluating a combined decode path.
+
+07:25 UTC. The Q4_K variants were switched independently. Both matched
+all 1,536 IDs. W13 lost 3.55% on story. Reject this scheduling change.
+W2 improved fixed-output throughput 1.91% and sampled story 1.1%, below
+the standalone threshold. Check W2 kernel time with the other viable
+changes. Fixed-output throughput uses total decode seconds over the
+six prompts (first ID excluded), separate from bench.py.
+
+| Arm | Story | Code | Think | 3,274 | 13,324 | Greedy vs base |
+|---|---:|---:|---:|---:|---:|---:|
+| W13 |125.10|173.75|179.20|2934.95|3094.95|−0.91%|
+| W2 |131.12|175.85|184.18|2988.35|3083.85|+1.91%|
