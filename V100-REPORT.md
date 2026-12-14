@@ -302,3 +302,22 @@ A fresh main pair (g14main2) avoids the first pair's cold long-prompt outlier. R
 |g14eq|161.93|118.67|164.95|2940.45|3104.65|Prompt +42.12% and +12.68%|
 
 Each row matched all five sets of 256 IDs. g14eq also matched all 512 additional long-prompt IDs (g14longeq, first difference none/none). The 13,615-token prompt again read 13,610 prefill tokens as two 6,805-token chunks before the five-token suffix. Both benchmark passes at 13,324 prompt tokens also restored the three-token completion and read 13,319 prefill tokens in chunks of 6,660. The provisional config now selects --no-prefill-borrow with STRATA_V100_EQUAL=1.
+
+## Kernel timing
+
+Nsight Systems g14pro, unmodified main, CUDA graph nodes enabled. NVTX marks surround each request and its first yielded ID. Story from first ID to completion covers 95 generated tokens, 46 verifier windows. The prompt from input dispatch to first output covers 4,313 input tokens. These are summed GPU kernel microseconds per token with profiling overhead and possible stream overlap. They exclude any idle CPU or storage time.
+
+| Decode kernel or family | µs/token | Prompt kernel or family | µs/token |
+|---|---:|---|---:|
+| Q8 dense multi-column MMVQ, excluding head |1786.9| i8_kernel |131.2|
+| wait_flag_ge_kernel |1733.5| prompt_attn_v70_kernel |36.7|
+| native_gu_fused_kernel |794.5| gdn_rec_cols_pipe_kernel |25.7|
+| Q8 single-column head |643.9| CUTLASS Kernel2 |25.1|
+| gr_down_q8_sm70_v2_kernel |572.4| Volta FP16 256×128 |14.4|
+| gr_up_q8_split_v2_kernel |563.0| gr_write_norm_rs_kernel |13.5|
+| native_down_lds_kernel |544.8| bf16_to_f16_kernel |12.1|
+| Q8 multi-column head |470.8| block_scores_thread_kernel |10.6|
+| route_and_plan_256x8_m4_kernel |231.4| gr_mix_r_kernel |8.8|
+| gdn_step_norm_multi_kernel |184.5| Volta FP16 128×128 |7.6|
+
+The all-resident verifier waits on host PLE rows before layer 1. The median wait in this short cold trace was 4.11 ms per window. Test keeping PLE in RAM and earlier flag publication separately. The dense prompt path uses native Volta tensor operations. g14pack added STRATA_PF_W16_CACHE_MIB=2048 to g14eq, reaching 2985.75 and 3104.30 prompt tokens/s with 2,048 MiB more VRAM (26,518 vs 24,470 MiB). All five greedy outputs matched, but no prompt gain above noise. Decode 166.70/123.22/173.00 cannot be attributed to this prompt-only change. Reject.
