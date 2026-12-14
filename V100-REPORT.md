@@ -70,6 +70,28 @@ ctxplain used 27,963 MiB peak and had 4,804 MiB minimum free. All five fixed pro
 
 The early differences repeated in both passes. Indices start at zero. The existing Volta equal-chunk option runs only for a solo engine. In ctxdf the long prefill segments use 8,191, 8,192 and 8,000 as the respective chunk sizes. Two-slot engines normally read in chunks of 8,192. The two depths with different chunk boundaries are the two that failed the extra story check.
 
+### Synchronized batch drafts · STRATA_BATCH_DECODE_SHARE=0
+
+Both arms passed all five fixed prompts. Each arm matched all 8,192 paired IDs from ctxplain, including its differences from solo. The logs confirmed two MTP slot drafters (one proposal per slot, 44 MiB of private state each) in ctxbatch and two DFlash2 slot drafters (23 MiB each) in ctxbdf. Both loaded all 10,240 experts via mmap into the GPU cache. ctxbatch emitted a host-memory warning pricing an additional 16.9 GiB expert arena before reporting mmap. The runs completed. Allow for the pinned KV requirements on this 24 GiB host.
+
+| Mode | Peak MiB | Min free MiB | Short total | 32 Ki total | 128 Ki total | 250 Ki total |
+|---|---:|---:|---:|---:|---:|---:|
+| MTP spec 3, --batch-mtp |28093|4674|180.79|145.49|127.54|110.34|
+| DFlash2 spec 8, STRATA_BATCH_DF2=1 |28549|4218|174.03|145.16|127.54|107.08|
+
+| Mode and input | Pair prompt tok/s | Story tok/s | Code tok/s | Both first IDs by s | Wall s |
+|---|---:|---:|---:|---:|---:|
+| MTP short | — |83.80|96.99|0.50|6.35|
+| MTP 32 Ki |3033.58|67.93|77.56|21.61|28.91|
+| MTP 128 Ki |2851.51|58.72|68.82|91.93|100.78|
+| MTP 250 Ki |2620.38|50.17|60.18|195.39|205.85|
+| DFlash2 short | — |71.92|102.10|0.46|6.75|
+| DFlash2 32 Ki |3083.26|60.30|84.86|21.26|28.64|
+| DFlash2 128 Ki |2858.73|48.54|79.00|91.70|100.49|
+| DFlash2 250 Ki |2624.54|40.43|66.64|195.08|205.47|
+
+Means cover two pairs per cell. Each pair's story and code rates are measured over the same concurrent interval. DFlash2 helps code and MTP helps story in this workload. Totals at 32 and 128 Ki are inside the noise band. MTP keeps 456 MiB more free and has the higher short total.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
