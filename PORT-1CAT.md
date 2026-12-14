@@ -578,3 +578,14 @@ and the train prompt twice (4,096 generated IDs). Five speed passes gave
 +2.38% against ref3. Greedy train measured 179.63 tok/s vs 179.80 on
 e_orig (time after the first token). Long decode was 128.10 / 121.25 /
 115.75, mean 121.49, and 125.10 on call. Compare with e_ref before selection.
+
+### E · Fixed reference and consensus, 10:29 UTC
+
+e_ref and e_cons passed 4,096 generated IDs each, including a cold and
+a repeated request per long chat. The repeated requests reused 32,499
+prefix IDs. e_ref reached 127.60 / 118.45 / 114.75, mean 120.03, and
+119.95 for call. e_cons reached 128.00 / 119.00 / 115.45, mean 120.59,
+and 119.85 for call. On cold call, consensus improved lookup acceptance
+from 23/38 to 18/22 but accepted five fewer tokens. Reject. Its sampled
+story / code / think was 130.97 / 179.03 / 181.40 over two benchmark passes
+vs e_ref 128.62 / 176.43 / 180.25.
