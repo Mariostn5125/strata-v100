@@ -599,3 +599,10 @@ using confidence solely to decide whether to extend the MTP chain,
 verifying the prediction already made before stopping. It permits up to
 two drafts in low-acceptance windows, with 0.72 for extension at low
 acceptance and 0.55 above it.
+
+10:34 UTC. e_chain passed all 4,096 IDs. It reached 127.35 / 118.50 /
+115.30 on the three chats, mean 120.17. call reached 120.95. On the first
+pass, Strata accepted 0/3, 0/1, 2/4 and 2/4 of the chained proposals.
+Four-chat speed was 120.37 vs 120.01 (+0.30%). The allowed lookup widths
+were 1–5 and 12 so the requested three-token extension was subject to the
+graph and cost policy. Sampled 128.25 / 173.70 / 181.12. Reject.
