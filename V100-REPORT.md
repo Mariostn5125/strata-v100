@@ -97,6 +97,19 @@ All three arms passed all five fixed prompts. Each arm matched all 8,192 paired 
 
 Means cover two pairs per cell. Each pair's story and code rates are measured over the same concurrent interval. DFlash2 helps code and MTP helps story in this workload. Totals at 32 and 128 Ki are inside the noise band. MTP keeps 456 MiB more free than DFlash2 and has the higher short total. Relative to no slot drafts, --batch-mtp adds 17.0%, 7.5%, 7.1% and 4.4% aggregate decode. At the two longest depths prefill dominates total wall time.
 
+### Additional long references against unmodified main
+
+ctxref and ctxrefcode use build-strata-base/strata with MTP spec 3, direct PLE, 262,144 int8 context and the original prefill borrowing policy. Each reference generated 512 greedy IDs per depth in one pass. Both solo drafters reproduced all 4,096 story IDs per arm across the two repetitions. The first differences below occurred in **every** paired arm above, including the no-draft control, in both passes. Reject those two-slot configurations for exact service.
+
+| Input | Story first difference | Code first difference |
+|---|---:|---:|
+| Short |none|none|
+| 32,768 |33|35|
+| 131,072 |none|none|
+| 256,000 |31|0|
+
+Testing the same Volta split points for two slots in a separate executable. The prompt reader already uses the planned chunk as its yield grid. The trial extends the existing private-buffer path to two slots only with STRATA_V100_EQUAL_BATCH=1 in addition to STRATA_V100_EQUAL=1. It leaves the solo binary and the default scheduling policy unchanged.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
