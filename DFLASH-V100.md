@@ -131,3 +131,51 @@ under `build-v100` pending measurement.
 | think | 256/256 | 193/238 |
 | sql | 256/256 | 111/206 |
 | science | 256/256 | 128/217 |
+
+### df6profile greedy comparison (pass)
+
+| Prompt | Identical prefix | Accepted / offered |
+| --- | ---: | ---: |
+| code | 256/256 | 141/228 |
+| story | 256/256 | 104/210 |
+| think | 256/256 | 193/238 |
+| sql | 256/256 | 111/206 |
+| science | 256/256 | 128/217 |
+
+## Sampled decode on the V100 host
+
+Each cell gives mean decode tok/s, then accepted / offered across both calls and the pooled acceptance rate. Includes suffix lookup. The JSONL retains both repeats and the separate prefill tests.
+
+| Run | Code | Story | Think |
+| --- | ---: | ---: | ---: |
+| mtp3 | 168.2 · 623/806 (77.3%) | 119.2 · 450/1151 (39.1%) | 179.6 · 650/764 (85.1%) |
+| df6c35 | 182.0 · 693/1093 (63.4%) | 122.9 · 438/835 (52.5%) | 202.7 · 731/1012 (72.2%) |
+| df4c35 | 176.8 · 629/911 (69.0%) | 122.9 · 391/774 (50.5%) | 205.1 · 693/867 (79.9%) |
+| df8c35 | 197.4 · 714/1132 (63.1%) | 120.0 · 381/832 (45.8%) | 224.8 · 762/1080 (70.6%) |
+| df5c35 | 185.4 · 664/998 (66.5%) | 127.2 · 414/819 (50.5%) | 200.7 · 701/995 (70.5%) |
+| df7c35 | 191.8 · 697/1121 (62.2%) | 126.0 · 409/813 (50.3%) | 227.1 · 763/1059 (72.0%) |
+
+## Drafter acceptance excluding suffix lookup
+
+Subtracting the engine’s suffix counters from each request isolates the named drafter. Repeats show the spread in sampled decode speed.
+
+| Run | Workload | tok/s by repeat | Output IDs | Accepted / offered | Acceptance |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mtp3 | code | 166.0, 170.5 | 1024 | 606/780 | 77.7% |
+| mtp3 | story | 116.7, 121.6 | 1024 | 432/1130 | 38.2% |
+| mtp3 | think | 182.6, 176.5 | 1024 | 600/704 | 85.2% |
+| df6c35 | code | 195.7, 168.3 | 1024 | 684/1076 | 63.6% |
+| df6c35 | story | 122.8, 123.0 | 1024 | 425/816 | 52.1% |
+| df6c35 | think | 208.0, 197.4 | 1024 | 725/996 | 72.8% |
+| df4c35 | code | 173.0, 180.7 | 1024 | 625/901 | 69.4% |
+| df4c35 | story | 124.8, 121.0 | 1024 | 377/749 | 50.3% |
+| df4c35 | think | 203.6, 206.6 | 1024 | 686/853 | 80.4% |
+| df8c35 | code | 194.9, 200.0 | 1024 | 713/1127 | 63.3% |
+| df8c35 | story | 121.3, 118.7 | 1024 | 373/815 | 45.8% |
+| df8c35 | think | 215.6, 234.0 | 1024 | 758/1068 | 71.0% |
+| df5c35 | code | 181.1, 189.8 | 1024 | 657/982 | 66.9% |
+| df5c35 | story | 129.9, 124.4 | 1024 | 394/798 | 49.4% |
+| df5c35 | think | 203.0, 198.4 | 1024 | 693/965 | 71.8% |
+| df7c35 | code | 195.5, 188.2 | 1024 | 688/1099 | 62.6% |
+| df7c35 | story | 126.0, 126.0 | 1024 | 395/799 | 49.4% |
+| df7c35 | think | 225.3, 228.8 | 1024 | 762/1052 | 72.4% |
