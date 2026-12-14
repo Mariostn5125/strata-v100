@@ -207,3 +207,8 @@ six prompts (first ID excluded), separate from bench.py.
 07:35 UTC. G matched 1,536 IDs but lost on both story and fixed-output
 throughput. Reject G for decode. This is separate from the prompt
 experiment in d27f60f7d.
+
+07:44 UTC. R gave 126.82 / 169.68 / 176.97 decode, 2981.40 / 3086.20
+prefill and −0.06% fixed-output throughput. All 1,536 IDs matched.
+Reject the standalone 16/24/32-warp route. The next trace includes R and G
+for diagnosis along with HC, W2, P and the pipelined prompt recurrence.
