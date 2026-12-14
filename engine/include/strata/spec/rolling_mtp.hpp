@@ -22,10 +22,9 @@ public:
         old = {tried, accepted};
     }
 
-    int depth(int mode) const {
+    int depth() const {
         if (count_ < 4) return 2;  // start with --spec 3
         const int pct = 100 * sum_.accepted / sum_.tried;
-        if (mode == 2) return 1 + (pct >= 35) + (pct >= 70) + (pct >= 83) + (pct >= 92);
         return 1 + (pct >= 46) + (pct >= 60) + (pct >= 75) + (pct >= 87);
     }
 };

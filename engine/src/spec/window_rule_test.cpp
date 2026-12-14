@@ -8,6 +8,7 @@
 //      DFlash2 with --draft-conf > 0 or with the cost rule off) a copy of the old code returns the same window;
 //   3. the q rule.
 #include "strata/spec/window_rule.hpp"
+#include "strata/spec/rolling_mtp.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -115,6 +116,24 @@ int main() {
         check(skip_draft_for_shadow_lookup(true, 8, 0, 24, 8, 1), "shadow skip: explicit global=8 still skips source=1");
         check(skip_draft_for_shadow_lookup(true, 0, -8, 24, 8, 3), "shadow skip: negative -8 skips json source=3");
         check(!skip_draft_for_shadow_lookup(true, 0, -8, 24, 16, 4), "shadow skip: negative -8 does not skip diff source=4");
+    }
+    {
+        RollingMtp roll;
+        for (int i = 0; i < 3; ++i) roll.observe(2, 0);
+        check(roll.depth() == 2, "rolling MTP starts at two candidates");
+        roll.observe(2, 0);
+        check(roll.depth() == 1, "rolling MTP backs off after misses");
+        for (int i = 0; i < 16; ++i) roll.observe(3, 3);
+        check(roll.depth() == 5, "rolling MTP evicts all old misses after 16 rounds");
+        for (int i = 0; i < 16; ++i) roll.observe(2, 1);
+        for (int i = 0; i < 16; ++i) roll.observe(0, 0);
+        check(roll.depth() == 2, "empty rounds leave half acceptance unchanged");
+        for (int i = 0; i < 16; ++i) roll.observe(3, 2);
+        check(roll.depth() == 3, "two of three accepted");
+        for (int i = 0; i < 16; ++i) roll.observe(4, 3);
+        check(roll.depth() == 4, "three of four accepted");
+        for (int i = 0; i < 16; ++i) roll.observe(1, 6);
+        check(roll.depth() == 5, "suffix extension cannot raise depth past five");
     }
     std::printf("%s\n", g_fail == 0 ? "window_rule_test: ok" : "window_rule_test: FAILED");
     return g_fail == 0 ? 0 : 1;

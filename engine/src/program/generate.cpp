@@ -24868,13 +24868,24 @@ int main(int argc, char** argv) {
                 return 1;
             }
 #endif
-            static const int roll_mode = [] {
-                const char* v = std::getenv("STRATA_V70_ROLL");
-                return v ? std::atoi(v) : 0;
+            // Serial MTP only. The six-row allocation holds an anchor and up
+            // to five candidates. The suffix policy retains its own limit.
+            const bool roll = [&] {
+#if defined(STRATA_Q4_OPT) && defined(STRATA_EXPERIMENTAL_SM60) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)
+                static const bool enabled = [] {
+                    const char* v = std::getenv("STRATA_V70_ROLL");
+                    return v && std::atoi(v) == 1;
+                }();
+                if (enabled && use_mtp && !use_df2 && !mtp.prob() && !spec_cost && !dc_learning &&
+                    !pl_ran && o.batch == 0 && o.pipeline_windows < 2 && n_stages == 1 && !multi_gpu &&
+                    S_mtp == 6 && mtp.max_t() >= 6) {
+                    cudaDeviceProp prop{};
+                    return cudaGetDeviceProperties(&prop, primary_device) == cudaSuccess &&
+                           strata::cc_of(prop.major, prop.minor) == 70;
+                }
+#endif
+                return false;
             }();
-            const bool roll = (roll_mode == 1 || roll_mode == 2) && use_mtp && !use_df2 && !mtp.prob() &&
-                              !spec_cost && !dc_learning && !pl_ran && o.batch == 0 && o.pipeline_windows < 2 &&
-                              S_mtp == 6 && mtp.max_t() >= 6;
             strata::spec::RollingMtp rolling;
             int roll_rows = S_mtp;
             int roll_hist[5] = {};
@@ -25399,7 +25410,7 @@ int main(int argc, char** argv) {
                 // cap when verifying its candidates on the next iteration.
                 if (roll && !eos && produced_n < cap_now()) {
                     if (timed_round && !from_sfx) rolling.observe(T_mtp - 1, a);
-                    const int depth = rolling.depth(roll_mode);
+                    const int depth = rolling.depth();
                     ++roll_hist[depth - 1];
                     roll_rows = depth + 1;
                     mtp.set_max_drafts(depth);
