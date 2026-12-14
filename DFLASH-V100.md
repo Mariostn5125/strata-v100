@@ -622,3 +622,26 @@ little evidence for a sub-percent change. The no-loss target remains unproven,
 particularly on code. VRAM after the benchmark rose from 24,342 to 25,926 MiB.
 Both packs kept all 10,240 experts resident. The final mixed run reported 0.4 MB
 of OS reads during the six decode requests, versus 0.5 MB for uniform.
+
+### MTP controls
+
+The same server test with `--spec 3` used the existing IQ4_NL MTP layer from
+`$MODELS/unbound14-pack/mtp-rt-iq4nl` in both arms. Only these MTP controls
+depend on that auxiliary pack. The trunk differs between the two rows of each
+pair. DFlash2 uses no MTP layer.
+
+| Run | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| mtpuniform | 170.1 · 611/818 (74.7%) | 127.1 · 443/1098 (40.3%) | 175.6 · 586/742 (79.0%) | 2,976 | 3,098 |
+| mtpmixed | 163.2 · 615/810 (75.9%) | 126.2 · 478/1040 (46.0%) | 168.6 · 597/760 (78.6%) | 2,875 | 2,963 |
+| mtpuniformrep | 179.9 · 626/768 (81.5%) | 129.5 · 455/1072 (42.4%) | 182.2 · 625/740 (84.5%) | 2,995 | 3,091 |
+| mtpmixedrep | 167.3 · 613/818 (74.9%) | 127.7 · 456/1064 (42.9%) | 175.9 · 618/756 (81.7%) | 2,883 | 2,966 |
+
+### Direct original-shard reference in Strata
+
+`terminal/tools/v100_eval/direct_index.py` reconstructs a second v7 expert
+index from the original first shard's directory of tensors. With that shard
+mapped directly, the undrafted reference produced the exact same prompt and
+output JSON as the undrafted split trunk. Both DFlash2 builds therefore match
+the original routed-weight reference on **5 × 256/256** IDs. This control keeps
+the same dense conversion, PLE shard and Strata arithmetic throughout.

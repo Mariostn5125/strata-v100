@@ -69,3 +69,17 @@ distributions in nats at the same prompt and reports matching greedy prefix
 lengths. The cross-engine result includes differences in implementation and
 dense and activation precision. Always distinguish it from the overlay result.
 The the V100 host GPU runner for these arms is under `./cfg/mixed`.
+
+For a Strata control reading the original routed weights, run the following
+offline with a fresh destination. The source GGUF and PLE paths are read-only.
+
+```bash
+"$P" -B "$T/direct_index.py" "$FIRST" "$PLE" $MODELS/unbound14-mixed-pack/pack-trunk40 "$D/raw-reference"
+```
+
+Copy the undrafted mixed config to `original.json`. Set `--pack` to the new
+directory and `--native` to the first shard symlink inside it. Keep
+`--native-dense-gguf`, `--ple-gguf` and the tokenizer unchanged. The index
+generator uses the original GGUF directory of tensors, independently of
+the split trunk's offsets. Use the same probe and greedy runners under
+the GPU guard. Compare `original` against the packed target in both tests.
