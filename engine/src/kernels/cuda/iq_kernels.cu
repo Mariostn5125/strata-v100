@@ -6938,64 +6938,47 @@ __global__ void __launch_bounds__(NT) native_down_lds_kernel(const unsigned long
 // Hoists Split<TG>::load outside the per-entry loop (j = 0..NTC-1) so multi-token verify hits decode weights ONCE
 // instead of NTC times, and supports all Unsloth K-quants, Q8_0, IQ*, Q2_0, and NVFP4 with exact tail scales.
 #if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-// One gate/up pair per warp iteration. For W2 the same eight warps cover
-// four 32-row tiles, coalescing the final writes across whole warp rows.
-template<bool GU>
+// Four 32-row W2 tiles per block. Stage four contiguous Q8_1 rows,
+// reuse the Q4_K codes across entries and coalesce the scattered stores
+// within each destination row. A 512-value dot is one item per lane.
 __global__ void __launch_bounds__(256, 2)
-q4_skinny_v70(const unsigned long long* __restrict__ ptr, const int32_t* __restrict__ start,
-              const int32_t* __restrict__ count, const int32_t* __restrict__ index,
-              const block_q8_1* __restrict__ src, NativeExpertLayout layout,
-              block_q8_1* __restrict__ hidden, float* __restrict__ dst) {
-    constexpr int cols = GU ? 2048 : 512;
-    constexpr int rows = GU ? 32 : 128;
-    constexpr int nb = cols / 256;
+q4_down_v70(const unsigned long long* __restrict__ ptr, const int32_t* __restrict__ start,
+            const int32_t* __restrict__ count, const int32_t* __restrict__ index,
+            const block_q8_1* __restrict__ src, NativeExpertLayout layout, float* __restrict__ dst) {
+    constexpr int rows = 128;
     const int g = blockIdx.y;
     if (g >= *count) return;
     const int end = start[g + 1];
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const int first = blockIdx.x * rows;
     const auto* blob = reinterpret_cast<const uint8_t*>(ptr[g]);
-    const auto* wa = reinterpret_cast<const block_q4_K*>(blob + (GU ? 0 : layout.down_off));
-    const auto* wb = GU ? reinterpret_cast<const block_q4_K*>(blob + layout.up_off) : wa;
-    __shared__ int data[4][cols / 32 * 9];
+    const auto* weights = reinterpret_cast<const block_q4_K*>(blob + layout.down_off);
+    __shared__ int data[4][16 * 9];
     __shared__ float result[4][rows];
     for (int base = start[g]; base < end; base += 4) {
         const int n = min(4, end - base);
         for (int j = 0; j < n; ++j) {
-            const int entry = GU ? index[base + j] : base + j;
-            const auto* x = reinterpret_cast<const int*>(src + entry * (cols / 32));
-            for (int k = tid; k < cols / 32 * 9; k += 256) data[j][k] = x[k];
+            const auto* x = reinterpret_cast<const int*>(src + (base + j) * 16);
+            if (tid < 16 * 9) data[j][tid] = x[tid];
         }
         __syncthreads();
         auto compute = [&](auto width) {
             constexpr int N = decltype(width)::value;
-            constexpr int pairs = GU ? 4 : 8;
             const int iqs = 2 * (lane & 15);
 #pragma unroll 1
-            for (int p = 0; p < pairs; ++p) {
-                const int r = warp + p * (GU ? 8 : 16);
-                float a[N] = {}, b[N] = {};
-#pragma unroll
-                for (int i = 0; i < nb; i += 2) {
-                    const int k = i + lane / 16;
-                    const auto u = S27<12>::load(wa, (first + r) * nb + k, iqs);
-                    const auto v = S27<12>::load(wb, (first + r + (GU ? 0 : 8)) * nb + k, iqs);
-#pragma unroll
-                    for (int j = 0; j < N; ++j) {
-                        const auto* x = reinterpret_cast<const block_q8_1*>(data[j]) + 8 * k;
-                        a[j] += S27<12>::apply(u, x, iqs);
-                        b[j] += S27<12>::apply(v, x, iqs);
-                    }
-                }
+            for (int p = 0; p < 8; ++p) {
+                const int r = warp + p * 16;
+                const int k = (first + r) * 2 + lane / 16;
+                const auto u = S27<12>::load(weights, k, iqs);
+                const auto v = S27<12>::load(weights, k + 16, iqs);
 #pragma unroll
                 for (int j = 0; j < N; ++j) {
-                    const float gate = warp_sum(a[j]), up = warp_sum(b[j]);
-                    if constexpr (GU) {
-                        const float h = __fmul_rn(gate / (1.0f + __expf(-gate)), up);
-                        if (!lane) result[j][r] = h;
-                    } else if (!lane) {
-                        result[j][r] = gate;
-                        result[j][r + 8] = up;
+                    const auto* x = reinterpret_cast<const block_q8_1*>(data[j]) + 8 * (lane / 16);
+                    const float a = warp_sum(S27<12>::apply(u, x, iqs));
+                    const float b = warp_sum(S27<12>::apply(v, x, iqs));
+                    if (!lane) {
+                        result[j][r] = a;
+                        result[j][r + 8] = b;
                     }
                 }
             }
@@ -7007,23 +6990,8 @@ q4_skinny_v70(const unsigned long long* __restrict__ ptr, const int32_t* __restr
             default: compute(std::integral_constant<int, 4>{}); break;
         }
         __syncthreads();
-        if constexpr (GU) {
-            if (warp < n) {
-                const float val = result[warp][lane];
-                float peak = fabsf(val);
-#pragma unroll
-                for (int o = 16; o; o >>= 1)
-                    peak = fmaxf(peak, __shfl_xor_sync(0xffffffffu, peak, o));
-                const float d = q8_1_finite(peak / 127.0f);
-                const float sum = warp_sum(val);
-                auto& h = hidden[(base + warp) * 16 + blockIdx.x];
-                h.qs[lane] = q8_1_quant(val, d, peak);
-                if (!lane) h.ds = q8_1_ds(d, sum);
-            }
-        } else {
-            for (int j = tid; j < n * rows; j += 256)
-                dst[index[base + j / rows] * 2048 + first + j % rows] = result[j / rows][j % rows];
-        }
+        for (int j = tid; j < n * rows; j += 256)
+            dst[index[base + j / rows] * 2048 + first + j % rows] = result[j / rows][j % rows];
         if (base + 4 < end) __syncthreads();
     }
 }
@@ -7906,12 +7874,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #endif
                            L.gu_type == 40) &&
                           L.n_ff % 32 == 0);
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-    static const int skinny = i8_env_int("STRATA_V70_SKINNY", 0);
-    const bool q4_v70 = skinny && fused_gu && !w64_tc_gu_done && L.gu_type == 12 && L.d_type == 12 &&
-                        L.n_embd == 2048 && L.n_ff == 512 && L.gu_row == 1152 && L.d_row == 288 &&
-                        cap_groups <= 32 && !gu_nt512() && i8_volta().on;
-#endif
     if (fused_gu && g_exp_phase != 2 && !w64_tc_gu_done) {
         const dim3 gl((unsigned) (L.n_ff / 32), (unsigned) cap_groups);
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_embd / 32) * sizeof(block_q8_1);
@@ -7934,12 +7896,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                 default: break;
             }
 #undef STRATA_GU_FUSED_PDL_512_COLD
-        } else
-#endif
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-        if (q4_v70 && (skinny & 1)) {
-            q4_skinny_v70<true><<<dim3(16, unsigned(cap_groups)), 256, 0, s>>>(
-                grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, nullptr);
         } else
 #endif
         if (nt512) {
@@ -8160,9 +8116,12 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         } else
 #endif
 #if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-        if (q4_v70 && (skinny & 2)) {
-            q4_skinny_v70<false><<<dim3(16, unsigned(cap_groups)), 256, 0, s>>>(
-                grp_ptr, grp_start, n_groups, ent_dst, hq, L, nullptr, out);
+        static const bool down70 = i8_env_int("STRATA_V70_W2", 0) == 1;
+        if (down70 && fused_gu && !w64_tc_gu_done && L.gu_type == 12 && L.d_type == 12 &&
+            L.n_embd == 2048 && L.n_ff == 512 && L.d_row == 288 && cap_groups <= 32 &&
+            !gu_nt512() && i8_volta().on) {
+            q4_down_v70<<<dim3(16, unsigned(cap_groups)), 256, 0, s>>>(
+                grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         } else
 #endif
         if (gu_nt512() && L.n_embd == 2048 && (L.d_type == 8 || L.d_type == 12 || L.d_type == 13

@@ -768,7 +768,7 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
     }
 }
 
-#if !defined(__HIPCC__) && (STRATA_VERIFY_MAX_T >= 16 || (defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)))
+#if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900)
 #define STRATA_GDN_PDL_RESTRICT
 #else
@@ -779,7 +779,7 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
 // grid (h_v, S/8) = 512 CTAs across 170 SMs (vs 32 or 128), 0 __syncthreads() in the token loop, 1024 B SMEM,
 // exact sequential (r0 + r1 + r2 + r3) shuffle reduction -> 0-ULP bitwise equal to gdn_step_split_kernel.
 constexpr int GS_COLS8 = 8;
-template<bool OUT, bool RO_STATE, bool STREAM = false>
+template<bool OUT, bool RO_STATE>
 __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, const float* hbuf_, int C,
                                                              const float* gate_, const float* beta_, float* y_,
                                                              int h_k, int h_v, int T, const int32_t* n_keep_,
@@ -823,7 +823,7 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
     for (int t = 0; t < n; ++t) {
         const float* ht = hbuf + (size_t) t * C;
         *reinterpret_cast<float4*>(&sk[lane * 4]) = *reinterpret_cast<const float4*>(ht + qk + qh * S + lane * 4);
-        if constexpr (OUT) *reinterpret_cast<float4*>(&sq[lane * 4]) = *reinterpret_cast<const float4*>(ht + qh * S + lane * 4);
+        *reinterpret_cast<float4*>(&sq[lane * 4]) = *reinterpret_cast<const float4*>(ht + qh * S + lane * 4);
         __syncwarp();
 
         const float g = __expf(gate[(size_t) t * h_v + head]);
@@ -841,7 +841,7 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
 #pragma unroll
         for (int r = 0; r < RPG; ++r) {
             s[r] = fmaf(g, s[r], sk[rg * RPG + r] * delta);
-            if constexpr (OUT) o = fmaf(s[r], sq[rg * RPG + r], o);
+            o = fmaf(s[r], sq[rg * RPG + r], o);
         }
         if constexpr (OUT) {
             const float o0 = __shfl_sync(0xffffffffu, o, lc + 0);
@@ -855,17 +855,12 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
     if constexpr (!RO_STATE) {
         if (n_keep != nullptr && n > 0) {
 #pragma unroll
-            for (int r = 0; r < RPG; ++r) {
-                if constexpr (STREAM) __stcs(base + r * row_stride, s[r]);
-                else base[r * row_stride] = s[r];
-            }
+            for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
         }
     }
     pdl_trigger();
 }
 
-#endif
-#if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
 // PDL-aware output norm matching gdn_out_norm_kernel bit-for-bit (plain pointer signature for check_pdl_restrict).
 template<bool Q>
 __global__ void __launch_bounds__(S * RG) gdn_out_norm_pdl_kernel(const float* z_, const float* gamma_, float eps,
@@ -1955,37 +1950,6 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         std::fprintf(stderr, "gdn_step_norm_multi: invalid arguments\n");
         std::exit(1);
     }
-#if !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)
-    // Volta: eight adjacent columns per warp. Read-only verifier and state-only
-    // replay are separate so a commit can omit q and stream out its dirty state.
-    static const bool warp_gdn = [] {
-        const char* v = std::getenv("STRATA_V70_WARP_GDN");
-        return v && std::atoi(v) == 1;
-    }();
-    if (warp_gdn && ((uintptr_t) h & 15u) == 0 && conv_channels % 4 == 0 &&
-        h_v == 32 && ((!n_keep && t_out_begin == 0) || (n_keep && t_out_begin >= n_tok))) {
-        int dev = 0, maj = 0, minor = 0;
-        if (cudaGetDevice(&dev) == cudaSuccess &&
-            cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
-            cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev) == cudaSuccess &&
-            maj == 7 && minor == 0) {
-            cudaStream_t st = (cudaStream_t) stream;
-            const dim3 grid(h_v, S / GS_COLS8);
-            if (n_keep) {
-                gdn_step_split8_kernel<false, false, true><<<grid, 32, 0, st>>>(
-                    state, h, conv_channels, gate, beta, y, h_k, h_v, n_tok, n_keep, t_out_begin);
-            } else {
-                gdn_step_split8_kernel<true, true><<<grid, 32, 0, st>>>(
-                    state, h, conv_channels, gate, beta, y, h_k, h_v, n_tok, nullptr, 0);
-                const dim3 ng(h_v, n_tok);
-                if (xq) gdn_out_norm_kernel<true><<<ng, dim3(S, RG), 0, st>>>(z, gamma, eps, y, h_v, n_tok, nullptr, 0, xq);
-                else gdn_out_norm_kernel<false><<<ng, dim3(S, RG), 0, st>>>(z, gamma, eps, y, h_v, n_tok, nullptr, 0, nullptr);
-            }
-            check("gdn_step_norm_multi (Volta warp)");
-            return;
-        }
-    }
-#endif
 #if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
     {
         // STRATA_GDN_W64_PIPE: 0-ULP bit-exact double-buffered cp.async.cg GDN recurrence + 128-thread norm.
@@ -2567,54 +2531,7 @@ __global__ void __launch_bounds__(32) route_and_plan_256x8_t1_kernel(
 }
 
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 700   // __match_any_sync
-// Eight warps per token. Rank within a 32-expert stripe, then rank the
-// 64 survivors. An excluded expert already has eight better neighbors.
-// Keep the original FP32 values and break ties by the smaller expert ID.
-__device__ __forceinline__ void route_stripes(const float* logits, int* ids,
-                                               float* weights, int* selected) {
-    __shared__ float score[4][64], best[4][8];
-    __shared__ int choice[4][64];
-    const int lane = threadIdx.x, stripe = threadIdx.y & 7, token = threadIdx.y >> 3;
-    const int id = stripe * 32 + lane;
-    const float raw = logits[token * 256 + id];
-    const float x = __isnanf(raw) ? -3.402823466e+38f : raw;
-    int rank = 0;
-#pragma unroll
-    for (int i = 0; i < 32; ++i) {
-        const float v = __shfl_sync(0xffffffffu, x, i);
-        rank += v > x || (v == x && i < lane);
-    }
-    if (rank < 8) {
-        score[token][8 * stripe + rank] = x;
-        choice[token][8 * stripe + rank] = id;
-    }
-    __syncthreads();
-    if (stripe < 2) {
-        const float value = score[token][id];
-        const int eid = choice[token][id];
-        int order = 0;
-#pragma unroll 8
-        for (int i = 0; i < 64; ++i)
-            order += score[token][i] > value || (score[token][i] == value && choice[token][i] < eid);
-        if (order < 8) {
-            best[token][order] = value;
-            selected[token * 8 + order] = eid;
-            ids[token * 8 + order] = eid;
-        }
-    }
-    __syncthreads();
-    if (!stripe) {
-        const float w = lane < 8 ? expf(best[token][lane] - best[token][0]) : 0.0f;
-        float sum = w;
-#pragma unroll
-        for (int mask = 16; mask; mask >>= 1)
-            sum += __shfl_xor_sync(0xffffffffu, sum, mask);
-        if (lane < 8) weights[token * 8 + lane] = w / fmaxf(sum, 6.103515625e-5f);
-    }
-}
-
-template<bool Striped>
-__global__ void __launch_bounds__(Striped ? 1024 : 128) route_and_plan_256x8_m4_kernel(
+__global__ void __launch_bounds__(128) route_and_plan_256x8_m4_kernel(
     const float* logits_, int32_t* ids_, float* weights_, int n_tok,
     const int32_t* res_, const uint8_t* cache_base,
     const unsigned long long* slot_off, long long blob,
@@ -2629,12 +2546,8 @@ __global__ void __launch_bounds__(Striped ? 1024 : 128) route_and_plan_256x8_m4_
     __shared__ int32_t s_ids[32];
     const int lane = threadIdx.x;
     const int tk = threadIdx.y;
-    if constexpr (Striped) {
-        route_stripes(logits, ids, weights, s_ids);
-    } else {
-        const int32_t eid = topk_256x8_warp(logits + tk * 256, ids + tk * 8, weights + tk * 8);
-        if (lane < 8) s_ids[tk * 8 + lane] = eid;
-    }
+    const int32_t sel_eid = topk_256x8_warp(logits + (size_t) tk * 256, ids + (size_t) tk * 8, weights + (size_t) tk * 8);
+    if (lane < 8) s_ids[tk * 8 + lane] = sel_eid;
     __syncthreads();
     if (tk != 0) return;
 
@@ -2693,8 +2606,7 @@ __global__ void __launch_bounds__(Striped ? 1024 : 128) route_and_plan_256x8_m4_
 }
 
 #else   // sm_60 / sm_61: no __match_any_sync; never launched there (route_and_plan_256x8_supported() is false), but every pass must see the kernel
-template<bool Striped>
-__global__ void __launch_bounds__(Striped ? 1024 : 128) route_and_plan_256x8_m4_kernel(
+__global__ void __launch_bounds__(128) route_and_plan_256x8_m4_kernel(
     const float*, int32_t*, float*, int,
     const int32_t*, const uint8_t*,
     const unsigned long long*, long long,
@@ -3654,18 +3566,7 @@ void route_and_plan_256x8(const float* logits, int32_t* ids, float* weights, int
         launch_router_plan(route_and_plan_256x8_t1_kernel, dim3(1), dim3(32), st,
                    logits, ids, weights, res_layer, cache_base, slot_off, blob, plan, capx, (volatile uint32_t*) plan_err);
     } else if (n_tok <= 4) {
-        static const bool striped = [] {
-            const char* v = std::getenv("STRATA_V70_ROUTE");
-            return v && std::atoi(v) == 1;
-        }();
-        int dev = 0, maj = 0, minor = 0;
-        if (striped && cudaGetDevice(&dev) == cudaSuccess &&
-            cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
-            cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev) == cudaSuccess &&
-            maj == 7 && minor == 0) {
-            launch_router_plan(route_and_plan_256x8_m4_kernel<true>, dim3(1), dim3(32, 8 * n_tok), st,
-                   logits, ids, weights, n_tok, res_layer, cache_base, slot_off, blob, plan, capx, (volatile uint32_t*) plan_err);
-        } else launch_router_plan(route_and_plan_256x8_m4_kernel<false>, dim3(1), dim3(32, n_tok), st,
+        launch_router_plan(route_and_plan_256x8_m4_kernel, dim3(1), dim3(32, n_tok), st,
                    logits, ids, weights, n_tok, res_layer, cache_base, slot_off, blob, plan, capx, (volatile uint32_t*) plan_err);
     } else if (n_tok <= 8) {
         launch_router_plan(route_and_plan_256x8_m8_kernel, dim3(1), dim3(32, n_tok), st,

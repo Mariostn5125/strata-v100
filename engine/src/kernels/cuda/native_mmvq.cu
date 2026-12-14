@@ -2809,65 +2809,8 @@ std::unordered_map<const void*, Q8Packed>& q8_packed_registry() {
     return registry;
 }
 
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
-// Packed planes on Volta. Each half warp reads one contiguous K=128 slice.
-// A CTA owns one output row. Distribute the four column reductions among
-// warps without changing the order of either the partial sums or the XOR tree.
-template<int NC, int K>
-__global__ void __launch_bounds__(128, 4)
-q8_v70_planes(const int2* __restrict__ qs, const half* __restrict__ scales,
-              const Q81Block* __restrict__ x, float* __restrict__ y, int rows) {
-    constexpr int steps = K / 1024;
-    const int row = blockIdx.x, lane = threadIdx.x, warp = threadIdx.y;
-    const int t = warp * 32 + lane;
-    const int offset = row * (K / 8) + t;
-    int2 w[steps];
-    float d[steps];
-#pragma unroll
-    for (int i = 0; i < steps; ++i) {
-        w[i] = __ldcs(qs + offset + 128 * i);
-        d[i] = __half2float(scales[offset / 4 + 32 * i]);
-    }
-    float part[NC] = {};
-#pragma unroll
-    for (int i = 0; i < steps; ++i) {
-#pragma unroll
-        for (int col = 0; col < NC; ++col) {
-            const Q81Block& a = x[col * (K / 32) + t / 4 + 32 * i];
-            const int* p = reinterpret_cast<const int*>(a.qs) + 2 * (lane & 3);
-            int dot = STRATA_DP4A(w[i].x, p[0], 0);
-            dot = STRATA_DP4A(w[i].y, p[1], dot);
-            part[col] += d[i] * __low2float(a.ds) * float(dot);
-        }
-    }
-    __shared__ float sums[NC][4][32];
-#pragma unroll
-    for (int col = 0; col < NC; ++col) sums[col][warp][lane] = part[col];
-    __syncthreads();
-    if (warp < NC) {
-        float total = sums[warp][0][lane];
-#pragma unroll
-        for (int i = 1; i < 4; ++i) total += sums[warp][i][lane];
-        total = warp_sum(total);
-        if (!lane) y[warp * rows + row] = total;
-    }
-}
-#endif
-
 template<int NCOLS>
 void q8_packed_launch(const Q8Packed& w, const Q81Block* x, float* y, cudaStream_t s) {
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
-    if constexpr (NCOLS <= 4) {
-        if ((w.n_in == 2048 || w.n_in == 4096) && !s26_tsum_on() && q8_v70_on()) {
-            const int2* q = reinterpret_cast<const int2*>(w.qs);
-            if (w.n_in == 2048)
-                q8_v70_planes<NCOLS, 2048><<<w.n_out, dim3(32, 4), 0, s>>>(q, w.d, x, y, w.n_out);
-            else
-                q8_v70_planes<NCOLS, 4096><<<w.n_out, dim3(32, 4), 0, s>>>(q, w.d, x, y, w.n_out);
-            return;
-        }
-    }
-#endif
     const bool persist = w.n_in <= Q8P_PERSIST_MAX_IN;
     const int grid = persist ? (std::min)(w.n_out, Q8P_PERSIST_GRID) : w.n_out;
     if (s26_tsum_on())
