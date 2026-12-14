@@ -142,7 +142,7 @@ inferred from their grid size alone.
 | volta_s884gemm_fp16_256x128 |14.6|—|—|
 | gr_write_norm_rs, R read/write and 16-bit image |13.3|≥478|≥53|
 | bf16_to_f16 |11.9|~566|63|
-| block_scores_thread |10.9|—|—|
+| block_scores_thread, Q index only (4,192 × 10 × 4 × 128 FP32) |10.9|≥1.87|≥0.20|
 | gr_mix_r, R and gate reads |9.0|≥590|≥65.6|
 
 Both vocabulary paths already exceed 90% by useful weights. The fast config
@@ -327,3 +327,16 @@ of its FP32 products would risk parity with little headroom here.
 Build ef09d1f8d isolates P with the alignment and grid checks. wide and
 fused are separate trials of the alternate HC configuration. fused adds
 Strata's existing STRATA_QFUSE=1 to write Q8_1 at the producer.
+
+09:51 UTC. Both repeats were exact on all six requests. pwarp2 averaged
+127.80 / 176.22 / 181.85 with 2848.20 / 2944.70 prefill (−4.08% / −4.44%).
+wide averaged 126.85 / 175.54 / 180.95 with 3082.03 / 3227.12 prefill.
+Reject both changes. Story fell 2.58% on wide and its greedy aggregate
+was up only 0.47%. Keep the original verifier arithmetic and dispatch.
+
+cuobjdump on the initial reduced builds showed signed IMAD.WIDE in
+the fallback down kernel where the stock C++ used an unsigned blockIdx.
+c23482332 restores the unsigned index. The intermediate accepted.bin
+is identical to prefonly.bin because the header changed after the
+compiler read it and before it wrote its object. Forced a new compile
+for release.bin. Use that binary for the decision.
