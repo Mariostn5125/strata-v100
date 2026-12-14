@@ -44,11 +44,14 @@ def summarize(groups):
 
 def split_chat(path, scratch):
     """Classify by the teacher-forced target, excluding Qwen role markers."""
-    with scratch.open("rb") as f:
-        ids = {}
-        for name in ("story", "rp", "code", "reasoning"):
-            ids[name + ".txt"] = struct.unpack("<1537i", f.read(1537 * 4))
-            f.seek(1280 * 248320 * 4, 1)
+    if scratch.suffix == ".json":
+        ids = {k + ".txt": v for k, v in json.loads(scratch.read_text()).items()}
+    else:
+        with scratch.open("rb") as f:
+            ids = {}
+            for name in ("story", "rp", "code", "reasoning"):
+                ids[name + ".txt"] = struct.unpack("<1537i", f.read(1537 * 4))
+                f.seek(1280 * 248320 * 4, 1)
     groups = defaultdict(list)
     roles = {846: "user", 74455: "assistant"}
     tags = {}
@@ -124,7 +127,7 @@ def rp(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
-    parser.add_argument("--split-chat", type=Path, help="reference binary from compare base")
+    parser.add_argument("--split-chat", type=Path, help="reference binary or saved quality-ids.json")
     args = parser.parse_args()
     if args.files[0].suffix == ".csv":
         result = {p.stem: split_chat(p, args.split_chat) if args.split_chat else quality(p)

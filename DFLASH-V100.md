@@ -361,6 +361,22 @@ The raw paired rows are in `./cfg/follow/comparison.csv`. Use
 `metrics.py comparison.csv` for the table or add `--split-chat ref.bin` before removing
 the temporary reference logits to reproduce the breakdown.
 
+### Which tensors matter?
+
+Four partial overlays use the same original logits and positions. Each row leaves all
+other tensors unchanged. These are diagnostic llama.cpp runs. A partial overlay may
+violate the gate/up matching constraint in Strata. KL contributions do not add linearly.
+
+| Converted to Q4_K | Count | Mean KL | p99 KL | Top-1 same | PPL change |
+|---|---:|---:|---:|---:|---:|
+| Q8_0 only (last block up and down) | 2 | 0.00039 | 0.00458 | 99.36% | −0.13% |
+| Q6_K only | 18 | 0.03544 | 0.40191 | 94.53% | +0.56% |
+
+Keeping just the two Q8_0 tensors at source precision recovers very little of the
+distribution shift. For reproduction see `terminal/tools/v100_eval/README.md`. The chat
+breakdown can also use `--split-chat quality-ids.json` after deleting the logits. An
+independent FP64 check of 24 original rows matched all targets, top tokens and losses.
+
 ### Roleplay at 32K and 128K
 
 The long English chats have 32,768 and 131,072 input tokens with 80 and 300 completed
