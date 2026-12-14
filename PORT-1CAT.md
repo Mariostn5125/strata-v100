@@ -624,3 +624,21 @@ starts (eight passes total), 129.09 / 183.74 / 185.84, long RP
 number of passes on release (--spec 3). The cold and repeated call
 responses showed 26 of 42 lookup proposals accepted in six windows in
 each d_gate2 pass.
+
+### D · Pooled control and extension test, 11:00 UTC
+
+e_repeat completed the eight-pass fixed control with 4,096 more exact
+IDs. All eight fixed passes (ref3, e_ref, e_repeat) gave 129.47 / 178.19 /
+180.34 on story / code / think. The two d_gate starts combined gave
+−0.29% / +3.11% / +3.05%. Across the three free-dialogue chats the
+gain was 0.76%, and across all four 1.34%. d_confirm alone gave
++0.56% / +0.69% / +2.23% vs this reference. d_floor alone gave
++0.01% / +0.99% / +0.32%.
+
+d_stop (4051e06f8) matched all 4,096 IDs. It reached 133.02 / 182.65 /
+187.20 in three passes. Free dialogue reached 130.35 / 123.15 / 119.95
+(mean 124.33, +3.23%), call 128.10 (+6.31%). The four-chat mean was
+125.25 (+3.99%). Unlike d_gate, this policy lets the verifier see the
+last low-confidence draft. On cold call, eight lookup windows supplied
+25 accepted drafts out of 32. Repeat with five more passes, trace the
+new build and measure chained suffixes on top of it.
