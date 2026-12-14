@@ -495,7 +495,7 @@ def expert_layout(model: Model, src: pathlib.Path):
         if ts[0].type_id != ts[1].type_id:
             if (tuple(t.type_id for t in ts) not in ((12, 14, 12), (12, 14, 14), (14, 8, 8))
                     or tuple(ts[0].shape[:2]) != (2048, 512) or tuple(ts[2].shape[:2]) != (512, 2048)):
-                return "%s %d: gate and up differ in type (unsupported combination)" % (noun, b)
+                return "%s %d: gate and up differ in type" % (noun, b)
             mixed = True
         blob = per[0] + per[1] + per[2]
         nvfp4 = ts[0].type_name == "NVFP4" or ts[2].type_name == "NVFP4"

@@ -498,3 +498,11 @@ their existing format. The reader validates all three roles and tracks the real 
 span in both mmap and assembled blobs. The CPU fallback uses separate row dots,
 sharing the input quantization when possible. The final block needs both Q8_K
 and Q8_0 activations. The CPU library builds with two idle-priority jobs.
+
+### Original expert integrity
+
+`terminal/tools/v100_eval/check_pack.py` verified the v7 role types, absolute GGUF
+offsets, shapes, cumulative layer offsets, blob sizes and tokenizer metadata. It
+compared all 120 routed tensors against the original first shard in 1 MiB chunks.
+**19,633,537,024 of 19,633,537,024 bytes matched**. The neutral 10,240-pair profile
+was regenerated with `make_profile.py` and matched the uniform pack's profile.
