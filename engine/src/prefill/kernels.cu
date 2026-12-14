@@ -883,66 +883,6 @@ constexpr int CB = 32, NCB = S / CB;  // value columns per block kernel / blocks
 // v100/gdn-chunk: Volta-only (sm_70), inside the experimental build.  Main's recurrence kernels above are
 // untouched for every other architecture; the chain-split is dispatched only when the device is cc 7.0.
 #if defined(STRATA_EXPERIMENTAL_SM60)
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
-// Each warp owns eight state columns. Keep one 32-element row group
-// distributed over eight lanes. Compute the next key dot alongside the
-// current query dot so the two ordered FMA chains can issue independently.
-__global__ void __launch_bounds__(32)
-gdn_rec_lookahead_v70(float* __restrict__ state, const float* __restrict__ h,
-                      const float* __restrict__ gate, const float* __restrict__ beta,
-                      float* __restrict__ out, int64_t T) {
-    const int head = blockIdx.x / (S / 8);
-    const int lane = threadIdx.x, group = lane / 8;
-    const int col = (blockIdx.x % (S / 8)) * 8 + lane % 8;
-    const int qi = (head % HK) * S + 4 * lane;
-    const int vi = head * S + col;
-    float* base = state + group * RPG * HV * S + vi;
-    auto get = [](float4 v, int r) {
-        const float x = (r % 4 == 0) ? v.x : (r % 4 == 1) ? v.y : (r % 4 == 2) ? v.z : v.w;
-        return __shfl_sync(0xffffffffu, x, r / 4, 8);
-    };
-    auto reduce = [&](float x) {
-        float total = __shfl_sync(0xffffffffu, x, lane % 8);
-#pragma unroll
-        for (int i = 1; i < RG; ++i) total += __shfl_sync(0xffffffffu, x, lane % 8 + i * 8);
-        return total;
-    };
-    float s[RPG];
-    float4 k = *reinterpret_cast<const float4*>(h + HK * S + qi);
-    float4 q = *reinterpret_cast<const float4*>(h + qi);
-    float v = h[2 * HK * S + vi], gt = gate[head], bt = beta[head];
-    float kv = 0.f;
-#pragma unroll
-    for (int r = 0; r < RPG; ++r) {
-        s[r] = base[r * HV * S];
-        kv = fmaf(s[r], get(k, r), kv);
-    }
-    for (int64_t t = 0; t < T; ++t) {
-        const int64_t next = t + 1 < T ? t + 1 : t;
-        const float* row = h + next * C;
-        const float4 kn = *reinterpret_cast<const float4*>(row + HK * S + qi);
-        const float4 qn = *reinterpret_cast<const float4*>(row + qi);
-        const float vn = row[2 * HK * S + vi];
-        const float gn = gate[next * HV + head], bn = beta[next * HV + head];
-        const float g = __expf(gt);
-        const float delta = (v - g * reduce(kv)) * bt;
-        float o = 0.f;
-        kv = 0.f;
-#pragma unroll
-        for (int r = 0; r < RPG; ++r) {
-            s[r] = fmaf(g, s[r], get(k, r) * delta);
-            o = fmaf(s[r], get(q, r), o);
-            kv = fmaf(s[r], get(kn, r), kv);
-        }
-        const float y = reduce(o) * rsqrtf((float) S);
-        if (!group) __stcs(out + t * HV * S + vi, y);
-        q = qn; k = kn; v = vn; gt = gn; bt = bn;
-    }
-#pragma unroll
-    for (int r = 0; r < RPG; ++r) __stcs(base + r * HV * S, s[r]);
-}
-#endif
-
 // v100/gdn-chunk: the same recurrence with WARP-LOCAL reductions - no __syncthreads at all.  gdn_rec_cols_*'
 // per-token shape is two cross-warp reductions (k^T W and q^T W) behind two barriers each (six barriers per
 // token in the pipelined kernel); here a warp owns 8 columns and the 4 row-groups are lanes within the warp,
@@ -3959,11 +3899,6 @@ static void gdn_recurrence_impl(int variant, float* state, const float* h, const
     } else if (warp_rec) {
         // =2: the 4-accumulator chain split on the pipelined structure (FP32-level, not bit-exact);
         // =1: the sync-free bit-exact warp reduction (measured slower - kept as the bitwise control)
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
-        if (warp_env == 3 && (reinterpret_cast<uintptr_t>(h) & 15u) == 0)
-            gdn_rec_lookahead_v70<<<HV * (S / 8), 32, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
-        else
-#endif
         if (warp_env == 2)
             gdn_rec_cols_pipe_fast_kernel<<<HV * NCB, dim3(CB, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta,
                                                                                                 y, T);

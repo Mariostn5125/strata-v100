@@ -219,3 +219,26 @@ Removed Q, G, R and W13 from the source. The scheduled experiment uses
 HC + W2 for decode and P for prefill. The older binaries remain available
 to reproduce the individual trials. The grant remains open. Queued behind
 the shared lock for the prompt recurrence and second profile since 07:44.
+
+## Second Nsight trace · 08:22 UTC
+
+alltrace.ids matches pro.ids on both the 96-ID story and 12-ID prompt
+response. comparetrace.py compares the same NVTX boundaries. The diagnostic
+binary enabled P, W2, HC, G, R and the new prompt GDN recurrence. No timing
+here substitutes for the isolated bench.py runs.
+
+| Kernel or combined stage | Before µs/ID | After µs/ID | Decision |
+|---|---:|---:|---|
+| Q4_K gate/up prompt |89.1|80.5|Retest P|
+| Q4_K down prompt |43.1|40.6|Retest P|
+| Prompt GDN |25.5|42.0|Remove the warp lookahead|
+| Prompt attention |36.4|36.4|Keep existing register accumulation|
+| HC decode including new mid stage |1337.9|1291.8|Test with W2|
+| W2 decode |525.1|453.1|Test with HC|
+| GDN verifier with separate norm and remaining unsplit calls |183.9|200.6|Remove|
+| Top eight and planning |242.2|234.0|Too small end-to-end|
+
+HC includes 576.1 down, 147.7 mid and 568.0 up. W2 matches the baseline
+grid capacities at an estimated 202–623 GB/s (22–69% of 900). The combined
+prompt kernels save 11.1 µs/input ID, about 3.5% of the traced kernel
+total. Prompt GDN consumes that saving and more. Remove it.
