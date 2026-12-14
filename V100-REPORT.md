@@ -2,6 +2,12 @@
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
 
+## Preparation
+
+Merged . dflash-sm70 at ffee9ef9a, merge commit de2048b2b. Both repos share 68d642db5. The combined CUDA 12.8 sm_70 Release build is build-fast-dflash/strata, SHA-256 849f3a7ce5381e8ce4e781dd5a0f551ca711b676309183322efd616b0f370918. All seven terminal DFlash2 tests passed. The previous binary and RAM configuration were preserved for comparison. Tests use ./cfg/gguf/follow.py, port 8097, private logs, the host grant and /run/gpu.lock. The driver requires an empty nvidia-smi compute PID list before starting a server. NVML samples free and used VRAM every 200 ms during each run with a stop guard at 2850 MiB.
+
+The long input fixtures use the same tokenizer and chat wrapper as the greedy prompts. Unique archive prefixes prevent continuation of a previous fill. Each input ends with the original story or code instruction. Token counts including the chat template were checked on CPU for 32,768, 131,072 and 256,000. The batch engine allocates two slot sessions in addition to the solo session. Full int8 K/V alone costs 2.58 GiB per session at 262,144 tokens. Use the existing KV streaming support where needed to maintain free VRAM. PLE and KV are separate allocations.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
