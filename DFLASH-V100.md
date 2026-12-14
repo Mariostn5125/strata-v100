@@ -120,4 +120,14 @@ under `build-v100` pending measurement.
   CUDA 12.8 reports 210 registers/thread and 43,040 shared bytes for 32 queries, 168 and 32,288
   for 16, and 168 and 26,912 for 8. These figures describe resource usage only.
 
-No GPU measurements yet.
+## GPU validation
+
+### df6c35 greedy comparison (pass)
+
+| Prompt | Identical prefix | Accepted / offered |
+| --- | ---: | ---: |
+| code | 256/256 | 141/228 |
+| story | 256/256 | 104/210 |
+| think | 256/256 | 193/238 |
+| sql | 256/256 | 111/206 |
+| science | 256/256 | 128/217 |
