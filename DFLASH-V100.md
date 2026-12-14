@@ -541,3 +541,25 @@ from 32 to 1,024 on each of story, roleplay, Python and reasoning). All 69 ×
 top-1 was **69/69**. The first 16 greedy tokens matched on all five chat prompts
 (80/80). This isolates weight preservation with the runtime fixed. The following
 cross-engine test also exercises Strata's forward pass.
+
+### Runtime comparison with llama.cpp
+
+These use the same 69 inputs as the overlay experiment. The direction is
+KL(original llama.cpp || Strata), full vocabulary, natural log. Each row includes
+the dense conversion, different kernels and KV arithmetic as well as any expert
+differences. Results here cannot be attributed to expert conversion alone.
+
+| Strata target and prompt settings | Mean KL | p99 KL | Top-1 same | Greedy prefix lengths out of 16 |
+|---|---:|---:|---:|---|
+| Uniform, INT8 KV and experts | 0.02168 | 0.16318 | 67/69 | 1, 12, 16, 16, 10 |
+| Original mixed, INT8 KV and experts | 0.01426 | 0.17928 | 66/69 | 2, 12, 16, 16, 16 |
+| Original mixed, FP16 KV | 0.01332 | 0.11151 | 67/69 | 2, 12, 16, 16, 10 |
+| Original mixed, FP16 expert prefill | 0.01834 | 0.24536 | 68/69 | 2, 12, 16, 16, 16 |
+
+The five greedy prompts are code, story, reasoning, SQL and science in that order.
+With production precision, all five first tokens match. The mixed runtime diverges
+from llama.cpp on the third code token and the thirteenth story token. The other
+three match through 16. The mean KL on those five initial distributions is 0.00768.
+On the 16 roleplay prefixes it is 0.04552. The 69-prefix cross-engine mean remains
+above 0.01 despite the exact weight-preservation result. Neither FP16 change
+eliminates the gap. This sample differs from the earlier 5,120-position test.

@@ -7015,7 +7015,7 @@ __device__ __forceinline__ float rdna23_swiglu_prod(float gg, float uu) {
 
 // SKIP_HOT / NV64_SUB16: the NVIDIA paths of owner/gpu-rtxpro6000; SUB16_64: the STRATA_RDNA23 path of owner/gpu-rdna23
 // (only the rdna23_active() launch sets it). Never both in one instantiation.
-template<int TG, int NT = 256, bool SKIP_HOT = false, bool NV64_SUB16 = false, bool SUB16_64 = false>   // NT = 512 (STRATA_GU_NT512, n_embd 2048 K-quant / Q8_0 gate-up only): the same rows over 16 warps, bit-identical
+template<int TG, int NT = 256, bool SKIP_HOT = false, bool NV64_SUB16 = false, bool SUB16_64 = false, int TU = TG>   // NT = 512 (STRATA_GU_NT512, n_embd 2048 K-quant / Q8_0 gate-up only): the same rows over 16 warps, bit-identical
 __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long long* grp_ptr_,
                                                               const int32_t* grp_start_,
                                                               const int32_t* n_groups_,
@@ -7066,7 +7066,7 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
     const int r0 = blockIdx.x * 32;
     const block_q8_1* sx = (const block_q8_1*) sx_raw;
     auto wrow = [&](int i) -> const uint8_t* {   // i < 32: gate row r0 + i, else up row r0 + i - 32
-        return blob + (i < 32 ? (size_t) 0 : L.up_off) + (size_t) (r0 + (i & 31)) * L.gu_row;
+        return blob + (i < 32 ? (size_t) 0 : L.up_off) + (size_t) (r0 + (i & 31)) * ((TU != TG && i >= 32) ? L.up_row : L.gu_row);
     };
     constexpr bool kStageSplit = (TG == 16 || TG == 17 || TG == 18 || TG == 21 || TG == 22);
     for (int c0 = e0; c0 < e1; c0 += LDS_NT) {
@@ -7078,7 +7078,33 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
         }
         __syncthreads();
         const int kitems = nb * F::ipb;
-        if (NT == 256 && kSplit<TG> && (kitems == 80 || (NV64_SUB16 && TG == 40 && kitems == 64) || (SUB16_64 && (kitems == 64 || kitems == 128)))) {
+        if constexpr (TU != TG) {
+            // The 32 gate and 32 up rows use the same staged input. Each
+            // warp decodes one row at a time, keeping independent strides
+            // and block geometry. Reuse the homogeneous SwiGLU epilogue.
+            auto mixed_pass = [&](auto nc) {
+                constexpr int C = decltype(nc)::value;
+                int off[C];
+#pragma unroll
+                for (int j = 0; j < C; ++j) off[j] = j * xb;
+#pragma unroll
+                for (int p = 0; p < 64 / kWarps; ++p) {
+                    const int row = p * kWarps + warp;
+                    float sums[C];
+                    if (p * kWarps < 32)
+                        row_dot_multi<TG, C, true>(wrow(row), sx, off, C, 2048 / Fmt<TG>::qk, lane, sums);
+                    else
+                        row_dot_multi<TU, C, true>(wrow(row), sx, off, C, 2048 / Fmt<TU>::qk, lane, sums);
+                    if (lane < C) res[lane][row] = sums[lane];
+                }
+            };
+            switch (cn) {
+                case 1: mixed_pass(std::integral_constant<int, 1>{}); break;
+                case 2: mixed_pass(std::integral_constant<int, 2>{}); break;
+                case 3: mixed_pass(std::integral_constant<int, 3>{}); break;
+                default: mixed_pass(std::integral_constant<int, 4>{}); break;
+            }
+        } else if (NT == 256 && kSplit<TG> && (kitems == 80 || (NV64_SUB16 && TG == 40 && kitems == 64) || (SUB16_64 && (kitems == 64 || kitems == 128)))) {
             // 16-lane sub-warp dual-row (gate+up pair): 16 pairs/pass x 2 passes = 64 rows, 100% active lanes (0 idle
             // lanes on k=64..79), halves shared activation reads, bitwise identical addition tree to warp_sum!
             const int sub = tid >> 4;
@@ -7842,7 +7868,11 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #endif
 #endif
 #if STRATA_EXP_LAYOUTS
-    const bool fused_gu = w64_tc_gu_done || (L.up_type < 0 && !nib_layout(L) && L.had_block == 0 && em0 == 8 && L.n_embd <= 4096 &&
+    static const bool mixed_fused = [] {
+        const char* v = std::getenv("STRATA_MIXED_FUSED");
+        return !v || *v != '0';
+    }();
+    const bool fused_gu = w64_tc_gu_done || ((L.up_type < 0 || (mixed_fused && g_exp_phase != 3)) && !nib_layout(L) && L.had_block == 0 && em0 == 8 && L.n_embd <= 4096 &&
                           ((kExpLds16 && L.gu_type == 16) || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 19 || L.gu_type == 20 ||
                            L.gu_type == 21 || L.gu_type == 22 || L.gu_type == 23 || L.gu_type == 29 || L.gu_type == 42 ||
                            L.gu_type == 8 || L.gu_type == 10 || L.gu_type == 11 || L.gu_type == 12 || L.gu_type == 13 ||
@@ -7875,7 +7905,20 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #undef STRATA_GU_FUSED_PDL_512_COLD
         } else
 #endif
-        if (nt512) {
+        if (L.up_type >= 0) {
+            auto launch_mixed = [&](auto threads) {
+                constexpr int NT = decltype(threads)::value;
+                if (L.gu_type == 12 && L.up_type == 14)
+                    launch_pdl(native_gu_fused_kernel<12, NT, false, false, false, 14>, gl, dim3(NT), sh, s,
+                               grp_ptr, grp_start, n_groups, ent_tok, X, L, hq);
+                else if (L.gu_type == 14 && L.up_type == 8)
+                    launch_pdl(native_gu_fused_kernel<14, NT, false, false, false, 8>, gl, dim3(NT), sh, s,
+                               grp_ptr, grp_start, n_groups, ent_tok, X, L, hq);
+                else { std::fprintf(stderr, "unsupported mixed gate/up pair\n"); std::exit(1); }
+            };
+            if (nt512) launch_mixed(std::integral_constant<int, 512>{});
+            else launch_mixed(std::integral_constant<int, 256>{});
+        } else if (nt512) {
             switch (L.gu_type) {
                 case 8:  STRATA_GU_FUSED_PDL_512(8); break;
                 case 10: STRATA_GU_FUSED_PDL_512(10); break;
