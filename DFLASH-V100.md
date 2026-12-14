@@ -311,6 +311,10 @@ The two untuned runs set `STRATA_DF2_SM70=0` on the same binary.
 
 ## Follow-up on 14 December
 
+The uniform v1.4 pack saves memory but exceeds the 0.01 mean KL reference. The
+original production target gains 7.8% at 32K and 8.0% at 128K on roleplay decode with
+the existing DFlash2 settings. The two measurements use different targets.
+
 ### Expert conversion in Unbound v1.4
 
 The original v1.4 GGUF has 41 blocks including MTP. The pack's `trunk40.gguf` also splits
@@ -402,8 +406,7 @@ the latter lowers it by 4.38%. Neither partial conversion resolves the shift.
 
 Keeping just the two Q8_0 tensors at source precision recovers very little of the
 distribution shift. For reproduction see `terminal/tools/v100_eval/README.md`. The chat
-breakdown can also use `--split-chat quality-ids.json` after deleting the logits. An
-independent FP64 check of 24 original rows matched all targets, top tokens and losses.
+breakdown can also use `--split-chat quality-ids.json` after deleting the logits.
 
 ### Roleplay at 32K and 128K
 
@@ -443,3 +446,35 @@ shapes, offsets and tokenizer metadata matched expectations.
 | 128K | DFlash2 | 4 | 0.35 | 46.2 | 533 / 1,050 | 50.8% | 108.6 | +8.2% | 256/256 |
 | 128K | DFlash2 | 8 | 0.20 | 47.2 | 594 / 1,690 | 35.1% | 106.3 | +5.9% | 256/256 |
 | 128K | DFlash2 | 8 | 0.50 | 47.7 | 442 / 732 | 60.4% | 103.3 | +3.0% | 256/256 |
+
+### Repeat, token checks and recommendation
+
+The table shows the first run for each setting. A second 128K pair ran in reverse
+order. DFlash2 8 / 0.35 reached 108.26 tok/s and MTP 3 reached 100.48 tok/s (+7.7%).
+Both repeated their original acceptance counts exactly. Pooling both 128K runs by
+decode time gives **108.40 vs 100.40 tok/s (+8.0%)**, with 1,080/2,156 (50.1%) accepted
+by DFlash2 and 1,314/3,476 (37.8%) by MTP.
+
+On the first 128K pair, the engine reported storage reads of 54,530 MB for DFlash2
+and 45,452 MB for MTP during the cold request. On the repeat these fell to 24,230 and
+24,566 MB respectively, with prefill times of 46.40 and 46.29 seconds. The initial
+59-second DFlash2 prefill was not reproduced. These measurements do not establish a
+prefill speedup. A cold prompt can cost much more than the decode time saved on one reply.
+
+All 14 drafted runs including repeats matched their length's plain 256-token greedy
+reference, 3,584/3,584 tokens compared across two prompts. All three sampled branches
+also matched the corresponding MTP token IDs in every DFlash2 run. Each branch generated
+512 tokens and reused 30,720 or 129,024 prompt tokens. Plain decode was 97.6 and 88.4
+tok/s respectively on the greedy branch only. It is excluded from the sampled comparison.
+The private configs, prompt hashes, generated token IDs, logs and `roleplay.metrics.json`
+are under `./cfg/follow`. The decode test uses the same INT8 KV cache,
+8,192-token prefill setting and automatic expert cache for both drafters. The context
+limits are 33,792 and 132,096 to leave room for generation.
+
+**Keep `--spec 8 --draft-conf 0.35` for roleplay.** At 0.35 the width sweep spans
+under 1% at 32K and under 0.1% at 128K. This gives little evidence for a separate
+roleplay preset. Raising confidence to 0.50 improved the fraction accepted, but at
+128K it reduced accepted tokens from 540 to 442 and cost 5.2 tok/s. Lowering it to
+0.20 required 612 extra proposals for 54 extra accepted tokens and also slowed down.
+These are matched branches of one English scene at each length. Other writing styles
+may differ. The production files and the existing short-context winner are unchanged.
