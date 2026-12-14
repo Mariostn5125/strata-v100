@@ -340,3 +340,9 @@ c23482332 restores the unsigned index. The intermediate accepted.bin
 is identical to prefonly.bin because the header changed after the
 compiler read it and before it wrote its object. Forced a new compile
 for release.bin. Use that binary for the decision.
+
+09:51 UTC. The additional STRATA_QFUSE=1 switch on wide failed before
+bench.py. All six prompts had the same input IDs and 256 outputs.
+First different output offsets were 59, 48, 40, 21, 33 and 157 (zero-based,
+in client.py order). Reject the combination. No causal claim about
+STRATA_QFUSE when run by itself.
