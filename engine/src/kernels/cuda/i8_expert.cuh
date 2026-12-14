@@ -587,7 +587,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
     // With Q4_K on Volta, adjacent CTAs work on the same expert
     // and token tile. Reuse its gathered activation rows from cache.
     const int ti = VOLTA ? blockIdx.y : blockIdx.x;
-    const int tile = VOLTA ? blockIdx.x : blockIdx.y;
+    const unsigned tile = VOLTA ? blockIdx.x : blockIdx.y;
     if (ti >= tile_off[ng]) return;
     int lo = 0, hi = ng - 1;
     while (lo < hi) {   // the largest group whose first tile is <= ti
