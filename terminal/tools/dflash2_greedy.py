@@ -46,15 +46,18 @@ def lines(proc):
     raise RuntimeError(f"Engine stopped before completing the request (exit {proc.poll()})")
 
 
-def run(cfg, prompts, draft):
+def run(cfg, prompts, draft, launch_settings=False):
     args = cfg["args"]
     if "--mtp" in args or ("--draft" in args) != draft or "--spec" not in args:
         raise ValueError("Expected plain --spec without MTP, or --draft dflash2 when comparing")
     if draft and (args[args.index("--draft") + 1] != "dflash2" or
                   args[args.index("--draft-fallback") + 1] != "none"):
         raise ValueError("Use --draft dflash2 --draft-fallback none")
-    cmd = [cfg["exe"], "--serve", *args, "--suffix-draft", "0", "--lookup-chain", "0",
-           "--prompt-cache", "0", "--conversation-cache-mib", "0", "--deterministic"]
+    cmd = [cfg["exe"], "--serve", *args]
+    if not draft or not launch_settings:
+        cmd.extend(["--suffix-draft", "0", "--lookup-chain", "0"])
+    if not launch_settings:
+        cmd.extend(["--prompt-cache", "0", "--conversation-cache-mib", "0", "--deterministic"])
     with subprocess.Popen(cmd, cwd=cfg.get("cwd"), env={**os.environ, **cfg.get("env", {})},
                           text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -85,12 +88,14 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--launch-settings", action="store_true",
+                        help="Use normal scheduling, cache and draft lookup settings. Plain runs still disable lookup.")
     args = parser.parse_args()
     cfg = json.loads(args.config.read_text())
     reference = json.loads(args.reference.read_text()) if args.reference else None
     results = {}
     failed = False
-    for name, result in run(cfg, list(inputs(Path(cfg["tokenizer"]))), reference is not None):
+    for name, result in run(cfg, list(inputs(Path(cfg["tokenizer"]))), reference is not None, args.launch_settings):
         results[name] = result
         verdict = "reference"
         if reference is not None:
