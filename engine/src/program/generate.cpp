@@ -22817,7 +22817,14 @@ int main(int argc, char** argv) {
 #if defined(STRATA_Q4_OPT) && defined(STRATA_PREFILL_FUSED) && !defined(STRATA_PREFILL_MMQ) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)
                 // A private buffer normally skips lend(), including its equal cut.
                 // Keep the resident GGUF's prompt boundaries when the loan is removed.
-                if (o.no_prefill_borrow && !o.prefill_auto && o.batch <= 1 && stages.empty() && !multi_gpu && !peer.valid() &&
+                // For two slots the reader also uses the chosen chunk as its yield grid.
+                // Match solo prefill boundaries when requested, leaving existing batch runs alone.
+                static const bool equal_batch = [] {
+                    const char* v = std::getenv("STRATA_V100_EQUAL_BATCH");
+                    return v && v[0] == '1';
+                }();
+                if (o.no_prefill_borrow && !o.prefill_auto && (o.batch <= 1 || (o.batch == 2 && equal_batch)) &&
+                    stages.empty() && !multi_gpu && !peer.valid() &&
                     !o.prefill_head_alias && b0 - a0 > sp.chunk() && sp.chunk() == o.prefill_chunk) {
                     static const bool equal_owned = [] {
                         const char* v = std::getenv("STRATA_V100_EQUAL");

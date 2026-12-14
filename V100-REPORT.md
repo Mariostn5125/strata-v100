@@ -110,6 +110,12 @@ ctxref and ctxrefcode use build-strata-base/strata with MTP spec 3, direct PLE, 
 
 Testing the same Volta split points for two slots in a separate executable. The prompt reader already uses the planned chunk as its yield grid. The trial extends the existing private-buffer path to two slots only with STRATA_V100_EQUAL_BATCH=1 in addition to STRATA_V100_EQUAL=1. It leaves the solo binary and the default scheduling policy unchanged.
 
+### Equal prompt splits · two 262,144-token slots
+
+The MTP run with slot drafts (ctxequal) matched **8,192/8,192** paired IDs against ctxref and ctxrefcode, and **1,280/1,280** fixed IDs against g14main. The log shows 8,191 and 8,000 token chunks for both prompts at the previously failing depths. This is a correctness fix for two-slot testing. It is gated separately and has no independent speed claim. At the longest input the corrected answer changed, making the old batch speed an invalid target for a same-output comparison.
+
+The batch executable is build-fast-dflash/strata-eq2, SHA-256 50f265042282b0cf1da1085b7c72802f8a4eb0572d4ddce8feb90bccc9453b19. It uses the two compile and link commands for generate.cpp from Ninja with a separate object and output name. The tested source is identical to the committed generate.cpp. All libraries and CUDA objects are shared with the one-slot build. For a fresh build from this branch the ordinary strata target includes the option.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
