@@ -768,7 +768,7 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
     }
 }
 
-#if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
+#if !defined(__HIPCC__) && (STRATA_VERIFY_MAX_T >= 16 || (defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)))
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900)
 #define STRATA_GDN_PDL_RESTRICT
 #else
@@ -779,7 +779,7 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
 // grid (h_v, S/8) = 512 CTAs across 170 SMs (vs 32 or 128), 0 __syncthreads() in the token loop, 1024 B SMEM,
 // exact sequential (r0 + r1 + r2 + r3) shuffle reduction -> 0-ULP bitwise equal to gdn_step_split_kernel.
 constexpr int GS_COLS8 = 8;
-template<bool OUT, bool RO_STATE>
+template<bool OUT, bool RO_STATE, bool STREAM = false>
 __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, const float* hbuf_, int C,
                                                              const float* gate_, const float* beta_, float* y_,
                                                              int h_k, int h_v, int T, const int32_t* n_keep_,
@@ -823,7 +823,7 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
     for (int t = 0; t < n; ++t) {
         const float* ht = hbuf + (size_t) t * C;
         *reinterpret_cast<float4*>(&sk[lane * 4]) = *reinterpret_cast<const float4*>(ht + qk + qh * S + lane * 4);
-        *reinterpret_cast<float4*>(&sq[lane * 4]) = *reinterpret_cast<const float4*>(ht + qh * S + lane * 4);
+        if constexpr (OUT) *reinterpret_cast<float4*>(&sq[lane * 4]) = *reinterpret_cast<const float4*>(ht + qh * S + lane * 4);
         __syncwarp();
 
         const float g = __expf(gate[(size_t) t * h_v + head]);
@@ -841,7 +841,7 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
 #pragma unroll
         for (int r = 0; r < RPG; ++r) {
             s[r] = fmaf(g, s[r], sk[rg * RPG + r] * delta);
-            o = fmaf(s[r], sq[rg * RPG + r], o);
+            if constexpr (OUT) o = fmaf(s[r], sq[rg * RPG + r], o);
         }
         if constexpr (OUT) {
             const float o0 = __shfl_sync(0xffffffffu, o, lc + 0);
@@ -855,12 +855,17 @@ __global__ void __launch_bounds__(32) gdn_step_split8_kernel(float* state_, cons
     if constexpr (!RO_STATE) {
         if (n_keep != nullptr && n > 0) {
 #pragma unroll
-            for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
+            for (int r = 0; r < RPG; ++r) {
+                if constexpr (STREAM) __stcs(base + r * row_stride, s[r]);
+                else base[r * row_stride] = s[r];
+            }
         }
     }
     pdl_trigger();
 }
 
+#endif
+#if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
 // PDL-aware output norm matching gdn_out_norm_kernel bit-for-bit (plain pointer signature for check_pdl_restrict).
 template<bool Q>
 __global__ void __launch_bounds__(S * RG) gdn_out_norm_pdl_kernel(const float* z_, const float* gamma_, float eps,
@@ -1950,6 +1955,37 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         std::fprintf(stderr, "gdn_step_norm_multi: invalid arguments\n");
         std::exit(1);
     }
+#if !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT)
+    // Volta: eight adjacent columns per warp. Read-only verifier and state-only
+    // replay are separate so a commit can omit q and stream out its dirty state.
+    static const bool warp_gdn = [] {
+        const char* v = std::getenv("STRATA_V70_WARP_GDN");
+        return v && std::atoi(v) == 1;
+    }();
+    if (warp_gdn && ((uintptr_t) h & 15u) == 0 && conv_channels % 4 == 0 &&
+        h_v == 32 && ((!n_keep && t_out_begin == 0) || (n_keep && t_out_begin >= n_tok))) {
+        int dev = 0, maj = 0, minor = 0;
+        if (cudaGetDevice(&dev) == cudaSuccess &&
+            cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
+            cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev) == cudaSuccess &&
+            maj == 7 && minor == 0) {
+            cudaStream_t st = (cudaStream_t) stream;
+            const dim3 grid(h_v, S / GS_COLS8);
+            if (n_keep) {
+                gdn_step_split8_kernel<false, false, true><<<grid, 32, 0, st>>>(
+                    state, h, conv_channels, gate, beta, y, h_k, h_v, n_tok, n_keep, t_out_begin);
+            } else {
+                gdn_step_split8_kernel<true, true><<<grid, 32, 0, st>>>(
+                    state, h, conv_channels, gate, beta, y, h_k, h_v, n_tok, nullptr, 0);
+                const dim3 ng(h_v, n_tok);
+                if (xq) gdn_out_norm_kernel<true><<<ng, dim3(S, RG), 0, st>>>(z, gamma, eps, y, h_v, n_tok, nullptr, 0, xq);
+                else gdn_out_norm_kernel<false><<<ng, dim3(S, RG), 0, st>>>(z, gamma, eps, y, h_v, n_tok, nullptr, 0, nullptr);
+            }
+            check("gdn_step_norm_multi (Volta warp)");
+            return;
+        }
+    }
+#endif
 #if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
     {
         // STRATA_GDN_W64_PIPE: 0-ULP bit-exact double-buffered cp.async.cg GDN recurrence + 128-thread norm.
