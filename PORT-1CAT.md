@@ -171,3 +171,16 @@ copy. Keep both data points and repeat the reference before final selection.
 
 07:11 UTC. Q packed 110 matrices at 1,275 MiB extra. Story +0.25%,
 code +0.92%, think +2.09%. No gain beyond noise. Reject Q.
+
+07:15 UTC. P matched all 1,536 IDs with identical inputs. Two bench.py passes
+gave 130.90 / 176.35 / 183.35 story / code / think. Prompt 3,274 was
+3056.7 and 3059.8 (mean 3058.25), 13,324 was 3191.3 and 3179.2
+(mean 3185.25). Long +3.12% over base, short +2.31% over the second base
+pass. Recheck against a fresh start. P changes only prefill so no decode
+gain is attributed to it.
+
+d27f60f7d adds a separate prompt GDN experiment (pwarp.json).
+It pipelines the next key dot alongside the current query dot on the
+same updated state, using a warp of eight columns × four ordered partials.
+The input vectors are distributed over lanes and only one lane group
+writes the output. The original FP32 order within each dot is preserved.
