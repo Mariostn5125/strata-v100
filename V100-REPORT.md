@@ -1,4 +1,154 @@
-# the V100 host V100 · Qwen4 Unbound v1.4 Balanced
+# GGUF v1.4 · main strata program on the V100 host
+
+## Final GGUF result · 14 Dec 2026 UTC
+
+The tested launch config is `$MODELS/unbound14-pack/strata-v100-unbound14-fast.json` for `./terminal`. It selects `./build-strata-fast/strata` (0.1.79, SHA-256 `9bf5974ec30767e24a574107830e655647b13c443e3c5330db0133ee91ca7d4c`). The config retains production's port 8091 for a future operator-controlled switch. All tests used separate configs at 127.0.0.1:8097. The service and existing models were left alone.
+
+**Exactness covers the prepared uniform pack.** Stock Strata requires matching gate/up formats. The v1.4 source violates this on 11 layers. As documented below, building the production-shaped baseline required lossy Q4_K conversion of 20 of the 120 routed tensors. No claim of parity with the original mixed GGUF, v1.3, or the standalone Balanced model.
+
+### Throughput in tokens/s
+
+| Workload | Shipped 0.1.74 | Main 0.1.79 | Final | vs main | vs shipped |
+|---|---:|---:|---:|---:|---:|
+| Code | 164.94 | 164.55 | **176.19** | +7.07% | +6.82% |
+| Story | 119.95 | 113.76 | **130.85** | +15.02% | +9.09% |
+| Think | 169.06 | 165.55 | **177.69** | +7.33% | +5.10% |
+| 3,274-token prompt | 2329.90 | 2187.58 | **2971.72** | +35.85% | +27.55% |
+| 13,324-token prompt | 2756.57 | 2713.50 | **3092.27** | +13.96% | +12.18% |
+
+All three arms used the same v1.4 runtime and the 200 W V100 in one GPU session. Each column covers two fresh starts, two bench.py runs per start, eight 512-token samples per decode case and four samples per prompt length. Comparisons use unrounded means. Main uses g14main3 and g14main4 interleaved with the final g14fast and g14fast2 runs. Shipped uses g14ship and g14ship2. Sampled decode varies with draft acceptance and clocks. A cold-file outlier affects main's first pair, shown separately in the session notes. Across all eight main passes including that pair, rates in table order were 162.66, 113.71, 165.71, 2089.60, 2574.21.
+
+The supplied v1.3 ranges were 146–154 code, 105–112 story, 150–166 think and 1250–1400 / 2470–2530 prompt. All final means exceed those ranges. The model revision also changed, so the same-pack columns above are the engine comparison.
+
+### Correctness
+
+Temperature zero, 256 output IDs per input. The first mismatch was absent for every case below. Counts compare raw IDs and require identical input IDs. Both final starts and both shipped starts matched unmodified main on all five fixed prompts. The extended set was checked on the clean final binary against main.
+
+| Prompt | Code | Story | Probability | JSON lines | Geology | 3,165 input | 13,615 input | 30,924 input |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Matching IDs |256|256|256|256|256|256|256|256|
+
+### Reproduction and limits
+
+- Build on the V100 host with `./cfg/gguf/build.sh build-strata-fast` from this branch. CUDA 12.8, sm_70 and two low-priority jobs. The reference executable remains in build-strata-base.
+- Keep production's native GGUF, MTP spec 3, expert profile, automatic cache, mmap, int8 KV, 32,768 context and 8,192 prefill. The config adds `--no-prefill-borrow` and `STRATA_V100_EQUAL=1` for private prompt scratch with balanced chunks. This is the only retained engine source change. It avoids evicting experts and preserves the tested long-prompt boundaries.
+- Keep `--ple-io ram` for the PLE table and set `STRATA_TSUM=0`, `STRATA_Q8_V70=1` to dispatch main's unrolled Volta Q8_0 verifier GEMV. All 10,240 experts fit. The RAM lock can lengthen loading and shrink the conversation cache. Benchmark results exclude loading time.
+- Recheck before changing the prefill size, memory budget, model or batching. Token checks sample eight inputs, with one near the context limit. CPU share, multi-GPU and concurrent decoding were outside this test. The next decode target is dense Q8 bandwidth. The next prompt target is the Q4_K int8 expert kernel.
+- The driver, inputs, logs and ID files are in `./cfg/gguf`. Benchmark data is in `results.jsonl`. Only run GPU work under the host grant and lock. The patch `v100-opt.patch` is relative to 68d642db5.
+
+### Additional trials
+
+The 512-thread expert switch (g14nt) reached 158.68 / 114.67 / 171.53 decode and 2908.10 / 3089.85 prompt. Reducing the lookup limit to 8 re-enabled GDN_SPLIT. g14short gave 168.25 / 119.03 / 170.32 and 2978.85 / 3088.70. Added to the clean final settings, g14fast8 gave 174.43 / 125.58 / 178.28 and 2958.20 / 3087.00. All three passed the five greedy checks. Neither switch added a clear win over the chosen settings. Keep the existing lookup window.
+
+New job 2026-12-13, branch v100-strata-main from origin/main 68d642db54d4e41054f74ff09d9d173dbcaa446d (engine 0.1.79). The archived standalone section at the end is preserved from v100-opt-main. It is a different engine and model format. The GGUF baseline starts with unmodified engine sources. The previous patch is saved at ./cfg/v100-opt-main.patch.
+
+The last test server stopped at 01:25:27 UTC. Port 8097 was clear and no test process remained. The shared GPU request marker was removed after the DFlash queue also finished. The launch JSON was checked for matching arguments, executable, tokenizer, runtime environment and valid paths against g14fast. The production copy uses the requested output directory and omits the private test home and test-only cleanup setting.
+
+## Experiment log and CPU preparation
+
+Build with ./cfg/gguf/build.sh build-strata-base. It targets strata with CUDA 12.8 sm_70, q4_lite geometry, Release, portable, native experts and Q6K support, tests off, CUDA_VISIBLE_DEVICES empty, nice 19 and two Ninja jobs. Retain the baseline for greedy token and speed comparisons. The production 0.1.74 binary and service on 8091 are untouched.
+
+Inputs were downloaded into $MODELS/unbound14-gguf. Before conversion require DL_DONE and verify all three SHA256SUMS.txt entries, including shard 2 from unbound-q4km. The only new model directory is $MODELS/unbound14-pack. A full production-equivalent runtime needs about 22.53 GB including the 21.23 GB trunk, 0.78 GB pack and 0.52 GB draft. Native expert offsets point into trunk40.gguf. Do not duplicate experts or PLE. Used the repository's make_profile.py --no-base --n-layer 40 --n-expert 256, qwen4_split_gguf.py, iq_pack.py --compat-bf16 and qwen4_mtp_rt.py --experts iq4_nl. Conversion and integrity driver in ./cfg/gguf/prepare.py.
+
+## Port audit
+
+The GGUF build links native_mmvq.cu, iq_kernels.cu and prefill/gemm.cu. No q4lite S8_K packed GEMM is on its path. The Q4_K routed decode uses native_gu_fused_kernel and native_down_lds_kernel with fused mode 8 under the sm_70 defaults. New upstream PDL dispatch, 512-thread variants and additional subwarp modes invalidate the older gate/up and down patch. Port the 2048 / 512 specialization to the actual CUDA launch path. Check which kernels run in a graph trace.
+
+i8h_volta.cuh already scales tensor-core results in registers via mma.sync.m8n8k4. Its tile excludes Q4_K because of the per-32 minimum. Test adding the missing correction in the same order as the dp4a path. Dense prompt packing must preserve GGUF quantization and BLAS order. The standard CUDA readout already has opt-in Q8_0 plane packing. For fully resident experts also test private prompt scratch to avoid evicting and refilling slots.
+
+## GGUF preparation and reference boundary
+
+The unmodified 68d642db5 engine linked in build-strata-base/strata (SHA-256 c4a0dd73b8c1d73c29d558344b846d9fbe93a429e9c9243441374a3006f1d902). No MMQ in this engine. Its own prompt kernels and the FP16 path are enabled. CUDA arch 70, STRATA_VERIFY_MAX_T=8. No service changes.
+
+The source GGUF header has unequal gate/up types at layers 0–9 (Q4_K/Q6_K) and 39 (Q6_K/Q8_0). The stock iq_pack.py expert_layout rejects this at layer 0. Production has 40 Q4_K/Q4_K layers. Added an opt-in --uniform-q4-k to terminal/tools/qwen4_split_gguf.py for this production geometry. Pass /opt/src/llama.cpp/build/bin/libggml-base.so, the existing CPU library used by the V100 host's uniform conversion. The splitter directly emits one trunk, keeping 100 Q4_K expert tensors and requantizing 18 Q6_K and 2 Q8_0 tensors in FP32 one expert at a time. This is a lossy pack conversion. Existing dense split logic and the stock splitter default are unchanged. No GPU dependencies in ldd on libggml-base.so.
+
+CPU validation in ./cfg/gguf/olduniform.py compared experts 0, 127 and 255 in all 120 trunk tensors of the old GGUF to Unbound-Q4KM-uniform-00001-of-00002.gguf. All 360 matched byte for byte. The uniform intermediate postdates production and sampled converted tensors differ from the live v1.3 trunk (oldtest.py, inspectold.py). It is not evidence of identical v1.3 weights. Performance on v1.3 is historical context. Exactness here compares the same prepared v1.4 pack across engines. Five upstream split tests passed. make_profile.py wrote 10,240 ranked pairs identical to the production profile. The old PLE SHA-256 is 4efe6316660dd33f098820555c7f94b5c4d8c895421185b228314be08c8fd651. The manifest check below confirmed reuse.
+
+Trial STRATA_V100_MOE on sm_70 only, off by default. Bit 1 specializes the fused gate/up loop counts and row stride for 2048 × 512. Bit 2 replaces down staging with 4 warps per CTA, four rows per warp and warp_sum of S27 dp4a products. Requires two Q4_K matrices, fused mode, no hot/cold split, at most 128 entries and no 512-thread override. Pending trace, token and speed gates.
+
+Trial STRATA_V100_Q4_MMA=1 extends tile 5 to Q4_K pairs. Stage one scaled activation sum per group of 32 using dp4a, then apply the same minimum correction FMA after each scaled dot product. The tile already scales in registers. Automatic threshold is 160 entries per expert. Test long prompts separately. Off by default.
+
+Trial STRATA_V100_HEAD=1 repacks the 2048 × 248320 Q8_0 head in split planes. Loads aligned int2 pairs and reproduces the four warp partial sums per lane for one to five columns. The head is shared by the trunk and drafter. Off by default.
+
+Candidate build-strata-opt/strata linked with the three trials, SHA-256 a20c685fc4fa9ed010a425ce31bacf469f7ca91523c53e03d0824cef3c44f543. The packed head is deregistered before any host spill. Offline cuobjdump on the sm_70 objects shows 32 registers for the 1/4-column head, 64 for fused gate/up, 56 for down, 119 for either Q4_K MMA projection and no local memory or stack allocation for those kernels. This establishes compilation only. At 21:20 UTC the download was about 2.6 GB into shard 1. No GPU measurements yet.
+
+DL_DONE at 22:01 UTC. All three SHA-256 digests match unbound14-gguf/SHA256SUMS.txt. Shard 1 is 363ff3fa2e4011d227aedf2504eb733fa77ab11c8d95f65a9e33f184da21d52b and the Q8_0 MTP is 4f2d1ff42524235f1bd1dc51a6a9a133febf9026b0c5cb1148734898ca9c6e9e. Use the existing shard 2 directly. Rechecked the splitter with GGML_BASE_LIB=/opt/src/llama.cpp/build/bin/libggml-base.so. All seven tests passed including new coverage for unsupported formats, incomplete rows and two-expert Q6_K and Q8_0 conversions. The benchmark driver checks /run/gpu-ok and also locks /run/gpu.lock for each server lifetime to serialize with the V100 host's DFlash queue.
+
+## Runtime artifacts
+
+Conversion completed at 22:17 UTC with nice 19 and CPU-only tools. $MODELS/unbound14-pack contains trunk40.gguf (21,226,937,504 bytes, 1,021 tensors and 320 splits), pack-trunk40 (786,178,346 bytes including tokenizer), expert-profile.bin (81,944 bytes), mtp-rt-iq4nl (520,699,584 bytes) and the launch config. All 40 native layout rows have types 12/12, 1,769,472 bytes per expert and checked file bounds. No separate trunk experts.bin. The drafter stores 256 IQ4_NL experts, 26 dense tensors. iq_pack used --compat-bf16 (140 exact and 242 rounded conversions, max reported error 0.00781). About 1.5 GiB remains on $MODELS. No intermediate model copies.
+
+The initial provisional strata-v100-unbound14-fast.json used the main terminal, unmodified sm_70 executable and production arguments with the new paths. Only the test copies under ./cfg/gguf ran, with localhost port 8097, private home and separate logs.
+
+## GPU session starting 14 Dec 00:06 UTC
+
+Using the shared lock and server copies on 127.0.0.1:8097. Main loads all 10,240 experts in 16.88 GiB, the Q8_0 head is 540,344,320 bytes and the IQ4_NL MTP takes 546 MiB. The resident graph is active. Of 21 sm_70 switches GDN_SPLIT is dropped because the default lookup window of 12 exceeds the build's 8. Every layer uses the int8 prompt kernels. Prompt scratch borrows 1,453 slots (2.39 GiB) despite full residency. The first 13,324-token request read 6,439 MB of expert data, including 1,658 MB from storage. On the second pass storage fell to 213 MB. Treat cold-start comparisons with caution.
+
+g14main is the token reference. Five prompts in ./cfg/gguf/main.py (code, story, math, data, text), temperature zero, 256 raw engine token IDs each, no thinking. For speed each label covers two bench.py runs, each with two 512-token samples per decode case and one 3,274/13,324-token prompt pair. Results append to results.jsonl.
+
+| Arm | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| v1.3 production, supplied range | 146–154 | 105–112 | 150–166 | 1250–1400 | 2470–2530 |
+| g14main pass 1 |169.2|123.3|173.6|1679.8|1494.6|
+| g14main pass 2 |147.4|103.3|155.3|2148.6|2734.4|
+| g14ship 0.1.74, v1.4 pack |164.55|119.33|168.85|2295.95|2759.60|
+| g14own main --no-prefill-borrow |164.95|118.35|169.53|2960.90|3087.05|
+
+Both arms exactly matched the five fixed prompts. The private buffers kept all experts resident but changed the 13k benchmark answer from 3 to 11 tokens. On two additional 256-token greedy checks at 3,165 and 13,615 input tokens the first divergence was none and **41**, respectively (zero-based). Reject g14own. In serve, the borrowed path's lend() balances the chunks, while owned buffers skip that step and take the full 8,192. Trial STRATA_V100_EQUAL=1 keeps the equal cut for the resident path via the existing force_chunk plan. Check both long prompts and the short set.
+
+## Controlled comparisons on the v1.4 pack
+
+A fresh main pair (g14main2) avoids the first pair's cold long-prompt outlier. Read rates in tokens/s, two complete bench.py passes each. Only compare decode for decode changes, prompt for prompt changes. Story varies appreciably between restarts.
+
+| Arm | Code | Story | Think | 3,274 | 13,324 | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+|g14main2 unmodified|163.20|114.03|167.25|2069.05|2755.35|Repeat reference|
+|g14moe|156.18|106.90|151.75|1947.85|2677.30|Slower decode|
+|g14head|162.15|112.68|165.57|2345.70|2794.00|No decode gain, costs 515 MiB|
+|g14mma|165.75|118.08|169.82|2326.25|2772.60|Long prompt +0.63%, test without I/O|
+|g14eq|161.93|118.67|164.95|2940.45|3104.65|Prompt +42.12% and +12.68%|
+
+Each row matched all five sets of 256 IDs. g14eq also matched all 512 additional long-prompt IDs (g14longeq, first difference none/none). The 13,615-token prompt again read 13,610 prefill tokens as two 6,805-token chunks before the five-token suffix. Both benchmark passes at 13,324 prompt tokens also restored the three-token completion and read 13,319 prefill tokens in chunks of 6,660. At this stage the provisional config selected --no-prefill-borrow with STRATA_V100_EQUAL=1.
+
+## Kernel timing
+
+Nsight Systems g14pro, unmodified main, CUDA graph nodes enabled. NVTX marks surround each request and its first yielded ID. Story from first ID to completion covers 95 generated tokens, 46 verifier windows. The prompt from input dispatch to first output covers 4,313 input tokens. These are summed GPU kernel microseconds per token with profiling overhead and possible stream overlap. They exclude any idle CPU or storage time.
+
+| Decode kernel or family | µs/token | Prompt kernel or family | µs/token |
+|---|---:|---|---:|
+| Q8 dense multi-column MMVQ, excluding head |1786.9| i8_kernel |131.2|
+| wait_flag_ge_kernel |1733.5| prompt_attn_v70_kernel |36.7|
+| native_gu_fused_kernel |794.5| gdn_rec_cols_pipe_kernel |25.7|
+| Q8 single-column head |643.9| CUTLASS Kernel2 |25.1|
+| gr_down_q8_sm70_v2_kernel |572.4| Volta FP16 256×128 |14.4|
+| gr_up_q8_split_v2_kernel |563.0| gr_write_norm_rs_kernel |13.5|
+| native_down_lds_kernel |544.8| bf16_to_f16_kernel |12.1|
+| Q8 multi-column head |470.8| block_scores_thread_kernel |10.6|
+| route_and_plan_256x8_m4_kernel |231.4| gr_mix_r_kernel |8.8|
+| gdn_step_norm_multi_kernel |184.5| Volta FP16 128×128 |7.6|
+
+The all-resident verifier waits on host PLE rows before layer 1. The median wait in this short cold trace was 4.11 ms per window. Test keeping PLE in RAM and earlier flag publication separately. The dense prompt path uses native Volta tensor operations. g14pack added STRATA_PF_W16_CACHE_MIB=2048 to g14eq, reaching 2985.75 and 3104.30 prompt tokens/s with 2,048 MiB more VRAM (26,518 vs 24,470 MiB). All five greedy outputs matched, but no prompt gain above noise. Decode 166.70/123.22/173.00 cannot be attributed to this prompt-only change. Reject.
+
+## Selection for a clean build
+
+The private-buffer retest g14eqmma reached 2622.95 / 3047.80 prompt tokens/s, below g14eq. The extra per-block scale correction did not produce an end-to-end win for Q4_K. Remove the trial MMA, MoE and packed head changes from the final engine, retaining the experiments in git history. g14early (STRATA_VERIFY_EARLY_PLE_FLAG=1) gave 159.00/114.30/162.78 decode and 2946.35/3093.15 prompt. Reject. g14ple (--ple-io ram) gave 167.03/123.60/171.10 decode, +3.15%/+4.15%/+3.73% against g14eq, and 2977.65/3093.75 prompt. These three arms each matched all 1,280 greedy IDs. Check the RAM option against another trace and a fresh binary. The clean build in build-strata-fast uses the same flags as build-strata-base. Restrict the equal-cut option to explicit prefill sizes.
+
+## Decode options on resident prompts
+
+g14profple used the same NVTX boundaries and 46 verifier waits as g14pro. With --ple-io ram, median wait was 4.496 µs (previously 4,108 µs), total wait per output token 11.03 µs (previously 1,733.47 µs). The table stays locked, costing about 13.1 GiB of host memory while running. The observed automatic conversation cache fell to 3,328–4,096 MiB from up to 8,192 MiB. This setting is specific to the RAM and model on the V100 host. The trace is diagnostic, with the speed comparison made by bench.py.
+
+| Arm over g14eq | Code | Story | Think | 3,274 | 13,324 | Interpretation |
+|---|---:|---:|---:|---:|---:|---|
+|g14q8 STRATA_Q8_PACKED=1|164.53|117.88|167.70|2971.65|3084.55|110 matrices, 1275 MiB extra, no gain|
+|g14v70 STRATA_TSUM=0 STRATA_Q8_V70=1|169.62|124.50|179.93|2942.20|3089.30|Unrolled 2–4-column Q8_0 GEMV, +4.76% code and +4.91% story|
+|g14combo same and --ple-io ram|174.12|124.88|178.07|2955.55|3087.75|Retest in clean build|
+
+All three matched 1,280/1,280 IDs. The stock Q8_V70 launcher declines when TSUM is active. The log confirmed the unrolled GEMV ran after overriding both switches. g14ext regenerated the two long references and added a 30,924-token input. Both prior long references reproduced.
+
+
+---
+
+# Archive · earlier standalone Balanced task on branch v100-opt-main
 
 ## Final result · 2026-12-13 19:57 UTC
 
@@ -232,108 +382,3 @@ Nsight proopt.nsys-rep used the same requests, markers and graph-node tracing as
 | Prompt all kernels | 1150.7 | 687.5 |
 
 The fixed greedy server logs for b79 and t79msqv also give a same-token sanity check. Code 123.7 → 131.0 tok/s, story 78.0 → 82.6, probability 119.6 → 125.6, JSON 125.1 → 132.2, geology 86.7 → 91.4. These use 256 tokens and are separate from the 512-token sampled bench.py results.
-
-# GGUF v1.4 · main strata program on the V100 host
-
-New job 2026-12-13, branch v100-strata-main from origin/main 68d642db54d4e41054f74ff09d9d173dbcaa446d (engine 0.1.79). The preceding standalone section is preserved from v100-opt-main. It is a different engine and model format. The GGUF baseline starts with unmodified engine sources. The previous patch is saved at ./cfg/v100-opt-main.patch.
-
-## CPU preparation
-
-Build with ./cfg/gguf/build.sh build-strata-base. It targets strata with CUDA 12.8 sm_70, q4_lite geometry, Release, portable, native experts and Q6K support, tests off, CUDA_VISIBLE_DEVICES empty, nice 19 and two Ninja jobs. Retain the baseline for greedy token and speed comparisons. The production 0.1.74 binary and service on 8091 are untouched.
-
-Inputs are downloading into $MODELS/unbound14-gguf. Before conversion require DL_DONE and verify all three SHA256SUMS.txt entries, including shard 2 from unbound-q4km. The only new model directory is $MODELS/unbound14-pack. A full production-equivalent runtime needs about 22.53 GB including the 21.23 GB trunk, 0.78 GB pack and 0.52 GB draft. Native expert offsets point into trunk40.gguf. Do not duplicate experts or PLE. Plan to run the repository's make_profile.py --no-base --n-layer 40 --n-expert 256, qwen4_split_gguf.py, iq_pack.py --compat-bf16 and qwen4_mtp_rt.py --experts iq4_nl. Conversion and integrity driver in ./cfg/gguf/prepare.py.
-
-## Port audit
-
-The GGUF build links native_mmvq.cu, iq_kernels.cu and prefill/gemm.cu. No q4lite S8_K packed GEMM is on its path. The Q4_K routed decode uses native_gu_fused_kernel and native_down_lds_kernel with fused mode 8 under the sm_70 defaults. New upstream PDL dispatch, 512-thread variants and additional subwarp modes invalidate the older gate/up and down patch. Port the 2048 / 512 specialization to the actual CUDA launch path. Check which kernels run in a graph trace.
-
-i8h_volta.cuh already scales tensor-core results in registers via mma.sync.m8n8k4. Its tile excludes Q4_K because of the per-32 minimum. Test adding the missing correction in the same order as the dp4a path. Dense prompt packing must preserve GGUF quantization and BLAS order. The standard CUDA readout already has opt-in Q8_0 plane packing. For fully resident experts also test private prompt scratch to avoid evicting and refilling slots.
-
-## GGUF preparation and reference boundary
-
-The unmodified 68d642db5 engine linked in build-strata-base/strata (SHA-256 c4a0dd73b8c1d73c29d558344b846d9fbe93a429e9c9243441374a3006f1d902). No MMQ in this engine. Its own prompt kernels and the FP16 path are enabled. CUDA arch 70, STRATA_VERIFY_MAX_T=8. No service changes.
-
-The source GGUF header has unequal gate/up types at layers 0–9 (Q4_K/Q6_K) and 39 (Q6_K/Q8_0). The stock iq_pack.py expert_layout rejects this at layer 0. Production has 40 Q4_K/Q4_K layers. Added an opt-in --uniform-q4-k to terminal/tools/qwen4_split_gguf.py for this production geometry. Pass /opt/src/llama.cpp/build/bin/libggml-base.so, the existing CPU library used by the V100 host's uniform conversion. The splitter directly emits one trunk, keeping 100 Q4_K expert tensors and requantizing 18 Q6_K and 2 Q8_0 tensors in FP32 one expert at a time. This is a lossy pack conversion. Existing dense split logic and the stock splitter default are unchanged. No GPU dependencies in ldd on libggml-base.so.
-
-CPU validation in ./cfg/gguf/olduniform.py compared experts 0, 127 and 255 in all 120 trunk tensors of the old GGUF to Unbound-Q4KM-uniform-00001-of-00002.gguf. All 360 matched byte for byte. The uniform intermediate postdates production and sampled converted tensors differ from the live v1.3 trunk (oldtest.py, inspectold.py). It is not evidence of identical v1.3 weights. Performance on v1.3 is historical context. Exactness here compares the same prepared v1.4 pack across engines. Five upstream split tests passed. make_profile.py wrote 10,240 ranked pairs identical to the production profile. The old PLE SHA-256 is 4efe6316660dd33f098820555c7f94b5c4d8c895421185b228314be08c8fd651. Await the v1.4 manifest before reuse.
-
-Trial STRATA_V100_MOE on sm_70 only, off by default. Bit 1 specializes the fused gate/up loop counts and row stride for 2048 × 512. Bit 2 replaces down staging with 4 warps per CTA, four rows per warp and warp_sum of S27 dp4a products. Requires two Q4_K matrices, fused mode, no hot/cold split, at most 128 entries and no 512-thread override. Pending trace, token and speed gates.
-
-Trial STRATA_V100_Q4_MMA=1 extends tile 5 to Q4_K pairs. Stage one scaled activation sum per group of 32 using dp4a, then apply the same minimum correction FMA after each scaled dot product. The tile already scales in registers. Automatic threshold is 160 entries per expert. Test long prompts separately. Off by default.
-
-Trial STRATA_V100_HEAD=1 repacks the 2048 × 248320 Q8_0 head in split planes. Loads aligned int2 pairs and reproduces the four warp partial sums per lane for one to five columns. The head is shared by the trunk and drafter. Off by default.
-
-Candidate build-strata-opt/strata linked with the three trials, SHA-256 a20c685fc4fa9ed010a425ce31bacf469f7ca91523c53e03d0824cef3c44f543. The packed head is deregistered before any host spill. Offline cuobjdump on the sm_70 objects shows 32 registers for the 1/4-column head, 64 for fused gate/up, 56 for down, 119 for either Q4_K MMA projection and no local memory or stack allocation for those kernels. This establishes compilation only. At 21:20 UTC the download was about 2.6 GB into shard 1. No GPU measurements yet.
-
-DL_DONE at 22:01 UTC. All three SHA-256 digests match unbound14-gguf/SHA256SUMS.txt. Shard 1 is 363ff3fa2e4011d227aedf2504eb733fa77ab11c8d95f65a9e33f184da21d52b and the Q8_0 MTP is 4f2d1ff42524235f1bd1dc51a6a9a133febf9026b0c5cb1148734898ca9c6e9e. Use the existing shard 2 directly. Rechecked the splitter with GGML_BASE_LIB=/opt/src/llama.cpp/build/bin/libggml-base.so. All seven tests passed including new coverage for unsupported formats, incomplete rows and two-expert Q6_K and Q8_0 conversions. The benchmark driver checks /run/gpu-ok and also locks /run/gpu.lock for each server lifetime to serialize with the V100 host's DFlash queue.
-
-## Runtime artifacts
-
-Conversion completed at 22:17 UTC with nice 19 and CPU-only tools. $MODELS/unbound14-pack contains trunk40.gguf (21,226,937,504 bytes, 1,021 tensors and 320 splits), pack-trunk40 (786,178,346 bytes including tokenizer), expert-profile.bin (81,944 bytes), mtp-rt-iq4nl (520,699,584 bytes) and the launch config. All 40 native layout rows have types 12/12, 1,769,472 bytes per expert and checked file bounds. No separate trunk experts.bin. The drafter stores 256 IQ4_NL experts, 26 dense tensors. iq_pack used --compat-bf16 (140 exact and 242 rounded conversions, max reported error 0.00781). About 1.5 GiB remains on $MODELS. No intermediate model copies.
-
-The provisional strata-v100-unbound14-fast.json uses the main terminal, unmodified sm_70 executable and production arguments with the new paths. Only the test copies under ./cfg/gguf run, with localhost port 8097, private home and separate logs. Awaiting a GPU window.
-
-## GPU session starting 14 Dec 00:06 UTC
-
-Using the shared lock and server copies on 127.0.0.1:8097. Main loads all 10,240 experts in 16.88 GiB, the Q8_0 head is 540,344,320 bytes and the IQ4_NL MTP takes 546 MiB. The resident graph is active. Of 21 sm_70 switches GDN_SPLIT is dropped because the default lookup window of 12 exceeds the build's 8. Every layer uses the int8 prompt kernels. Prompt scratch borrows 1,453 slots (2.39 GiB) despite full residency. The first 13,324-token request read 6,439 MB of expert data, including 1,658 MB from storage. On the second pass storage fell to 213 MB. Treat cold-start comparisons with caution.
-
-g14main is the token reference. Five prompts in ./cfg/gguf/main.py (code, story, math, data, text), temperature zero, 256 raw engine token IDs each, no thinking. For speed each label covers two bench.py runs, each with two 512-token samples per decode case and one 3,274/13,324-token prompt pair. Results append to results.jsonl.
-
-| Arm | Code | Story | Think | 3,274 | 13,324 |
-|---|---:|---:|---:|---:|---:|
-| v1.3 production, supplied range | 146–154 | 105–112 | 150–166 | 1250–1400 | 2470–2530 |
-| g14main pass 1 |169.2|123.3|173.6|1679.8|1494.6|
-| g14main pass 2 |147.4|103.3|155.3|2148.6|2734.4|
-| g14ship 0.1.74, v1.4 pack |164.55|119.33|168.85|2295.95|2759.60|
-| g14own main --no-prefill-borrow |164.95|118.35|169.53|2960.90|3087.05|
-
-Both arms exactly matched the five fixed prompts. The private buffers kept all experts resident but changed the 13k benchmark answer from 3 to 11 tokens. On two additional 256-token greedy checks at 3,165 and 13,615 input tokens the first divergence was none and **41**, respectively (zero-based). Reject g14own. In serve, the borrowed path's lend() balances the chunks, while owned buffers skip that step and take the full 8,192. Trial STRATA_V100_EQUAL=1 keeps the equal cut for the resident path via the existing force_chunk plan. Check both long prompts and the short set.
-
-## Controlled comparisons on the v1.4 pack
-
-A fresh main pair (g14main2) avoids the first pair's cold long-prompt outlier. Read rates in tokens/s, two complete bench.py passes each. Only compare decode for decode changes, prompt for prompt changes. Story varies appreciably between restarts.
-
-| Arm | Code | Story | Think | 3,274 | 13,324 | Verdict |
-|---|---:|---:|---:|---:|---:|---|
-|g14main2 unmodified|163.20|114.03|167.25|2069.05|2755.35|Repeat reference|
-|g14moe|156.18|106.90|151.75|1947.85|2677.30|Slower decode|
-|g14head|162.15|112.68|165.57|2345.70|2794.00|No decode gain, costs 515 MiB|
-|g14mma|165.75|118.08|169.82|2326.25|2772.60|Long prompt +0.63%, test without I/O|
-|g14eq|161.93|118.67|164.95|2940.45|3104.65|Prompt +42.12% and +12.68%|
-
-Each row matched all five sets of 256 IDs. g14eq also matched all 512 additional long-prompt IDs (g14longeq, first difference none/none). The 13,615-token prompt again read 13,610 prefill tokens as two 6,805-token chunks before the five-token suffix. Both benchmark passes at 13,324 prompt tokens also restored the three-token completion and read 13,319 prefill tokens in chunks of 6,660. The provisional config now selects --no-prefill-borrow with STRATA_V100_EQUAL=1.
-
-## Kernel timing
-
-Nsight Systems g14pro, unmodified main, CUDA graph nodes enabled. NVTX marks surround each request and its first yielded ID. Story from first ID to completion covers 95 generated tokens, 46 verifier windows. The prompt from input dispatch to first output covers 4,313 input tokens. These are summed GPU kernel microseconds per token with profiling overhead and possible stream overlap. They exclude any idle CPU or storage time.
-
-| Decode kernel or family | µs/token | Prompt kernel or family | µs/token |
-|---|---:|---|---:|
-| Q8 dense multi-column MMVQ, excluding head |1786.9| i8_kernel |131.2|
-| wait_flag_ge_kernel |1733.5| prompt_attn_v70_kernel |36.7|
-| native_gu_fused_kernel |794.5| gdn_rec_cols_pipe_kernel |25.7|
-| Q8 single-column head |643.9| CUTLASS Kernel2 |25.1|
-| gr_down_q8_sm70_v2_kernel |572.4| Volta FP16 256×128 |14.4|
-| gr_up_q8_split_v2_kernel |563.0| gr_write_norm_rs_kernel |13.5|
-| native_down_lds_kernel |544.8| bf16_to_f16_kernel |12.1|
-| Q8 multi-column head |470.8| block_scores_thread_kernel |10.6|
-| route_and_plan_256x8_m4_kernel |231.4| gr_mix_r_kernel |8.8|
-| gdn_step_norm_multi_kernel |184.5| Volta FP16 128×128 |7.6|
-
-The all-resident verifier waits on host PLE rows before layer 1. The median wait in this short cold trace was 4.11 ms per window. Test keeping PLE in RAM and earlier flag publication separately. The dense prompt path uses native Volta tensor operations. g14pack added STRATA_PF_W16_CACHE_MIB=2048 to g14eq, reaching 2985.75 and 3104.30 prompt tokens/s with 2,048 MiB more VRAM (26,518 vs 24,470 MiB). All five greedy outputs matched, but no prompt gain above noise. Decode 166.70/123.22/173.00 cannot be attributed to this prompt-only change. Reject.
-
-## Selection for a clean build
-
-The private-buffer retest g14eqmma reached 2622.95 / 3047.80 prompt tokens/s, below g14eq. The extra per-block scale correction did not produce an end-to-end win for Q4_K. Remove the trial MMA, MoE and packed head changes from the final engine, retaining the experiments in git history. g14early (STRATA_VERIFY_EARLY_PLE_FLAG=1) gave 159.00/114.30/162.78 decode and 2946.35/3093.15 prompt. Reject. g14ple (--ple-io ram) gave 167.03/123.60/171.10 decode, +3.15%/+4.15%/+3.73% against g14eq, and 2977.65/3093.75 prompt. These three arms each matched all 1,280 greedy IDs. Check the RAM option against another trace and a fresh binary. The clean build in build-strata-fast uses the same flags as build-strata-base. Restrict the equal-cut option to explicit prefill sizes.
-
-## Decode options on resident prompts
-
-g14profple used the same NVTX boundaries and 46 verifier waits as g14pro. With --ple-io ram, median wait was 4.496 µs (previously 4,108 µs), total wait per output token 11.03 µs (previously 1,733.47 µs). The table stays locked, costing about 13.1 GiB of host memory while running. The observed automatic conversation cache fell to 3,328–4,096 MiB from up to 8,192 MiB. This setting is specific to the RAM and model on the V100 host. The trace is diagnostic, with the speed comparison made by bench.py.
-
-| Arm over g14eq | Code | Story | Think | 3,274 | 13,324 | Interpretation |
-|---|---:|---:|---:|---:|---:|---|
-|g14q8 STRATA_Q8_PACKED=1|164.53|117.88|167.70|2971.65|3084.55|110 matrices, 1275 MiB extra, no gain|
-|g14v70 STRATA_TSUM=0 STRATA_Q8_V70=1|169.62|124.50|179.93|2942.20|3089.30|Unrolled 2–4-column Q8_0 GEMV, +4.76% code and +4.91% story|
-|g14combo same and --ple-io ram|174.12|124.88|178.07|2955.55|3087.75|Retest in clean build|
-
-All three matched 1,280/1,280 IDs. The stock Q8_V70 launcher declines when TSUM is active. The log confirmed the unrolled GEMV ran after overriding both switches. g14ext regenerated the two long references and added a 30,924-token input. Both prior long references reproduced.
