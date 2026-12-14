@@ -8,16 +8,16 @@ Test files live in ./cfg/lossless. longref.py takes the host lock, checks the gr
 
 ## PLE calibration · CPU only
 
-The v1.4 GGUF metadata supplies the three hash multipliers, 16 head offsets and vocabularies. Each token requests eight bigram and eight trigram rows. The PLE shard contains 160,003,584 rows. profile_rows.py in the private trial directory ranks rows using 131,831 tokens each from a literary archive (pg1661) and Python sources from strata_control and tools. Calibration excludes the separate pg834 roleplay archive and server.py evaluation code. Stable tie break by row ID. The 2,082,950 distinct indices produced toprows.u32 with SHA-256 28f30992b21306b695de4794f454f5fb2796c502c69e2dbef6593c831662e007. Only row IDs are stored in that file.
+The v1.4 GGUF metadata supplies the three hash multipliers, 16 head offsets and vocabularies. Each token requests eight bigram and eight trigram rows. The PLE shard contains 160,003,584 rows. profile_rows.py in the private trial directory ranks rows using 131,831 tokens each from a literary archive (pg1661) and Python sources from strata_control and tools. Calibration excludes the separate pg834 roleplay archive and server.py evaluation code. Stable tie break by row ID. The first profile contained 2,082,950 distinct indices (SHA-256 28f30992b21306b695de4794f454f5fb2796c502c69e2dbef6593c831662e007). For the largest budget only, break zero-frequency ties with the remaining 45,156 calibration code tokens, adding 14,202 indices at the end. Verified the full original prefix byte for byte. The final toprows.u32 has SHA-256 66d18a07b37a3bdc50d6239476a8746ccf9941e32949e153203f8baef3abd35a. Only row IDs are stored in that file.
 
-The trial uses decoded FP32 rows to avoid adding rounding. Each 160-float row costs 640 bytes. The table below counts prompt accesses whose row is in the top set, including repeats. Each input has 4,096,000 lookups. The 256,000-token workloads use held-out texts repeated to length and end with either a railway-station roleplay instruction or the LRU code task.
+The trial uses decoded FP32 rows to avoid adding rounding. The first estimate used the older 160-float artifact geometry in the header comments. The v1.4 GGUF specifies 2,048 channels. The compiled row is **128 floats, 512 bytes**, confirmed by the allocation log, so the table below uses the actual capacities. Each 256,000-token input has 4,096,000 lookups including repeats. The held-out texts repeat to length and end with either a railway-station roleplay instruction or the LRU code task.
 
-| Input | Unique rows | 256 MiB (419,430) | 512 MiB (838,860) | 1,024 MiB (1,677,721) |
+| Input | Unique rows | 256 MiB (524,288) | 512 MiB (1,048,576) | 1,024 MiB (2,097,152) |
 |---|---:|---:|---:|---:|
-| Roleplay |1,157,072|37.430%|41.994%|46.528%|
-| Python source |1,117,995|34.400%|37.521%|40.541%|
-| Prior archive + story |19,991|38.649%|40.704%|42.702%|
-| Prior archive + code |19,903|38.648%|40.702%|42.528%|
+| Roleplay |1,157,072|38.884%|43.680%|48.375%|
+| Python source |1,117,995|35.402%|38.670%|42.005%|
+| Prior archive + story |19,991|39.426%|41.303%|43.527%|
+| Prior archive + code |19,903|39.424%|41.300%|43.354%|
 
 The original archive fixtures are highly repetitive. Use the roleplay and Python source inputs for the cache comparison. Count actual prompt and speculative verify hits separately, since draft proposals add lookups outside the final output.
 
