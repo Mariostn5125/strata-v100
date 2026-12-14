@@ -51,6 +51,12 @@ Each cell averages two requests, temperature zero, 512 output tokens each. The s
 
 ctxdf peaked at 27,349 MiB used, 5,418 MiB minimum free. ctxmtp peaked at 27,709 MiB, 5,058 MiB minimum free. DFlash2 led decode at every depth, +10.7% at 128 Ki and +7.2% at 250 Ki, with near-equal prompt rates. Both matched all 1,280 fixed greedy IDs against unmodified main. Comparing the two drafters directly, all 4,096 generated IDs across the eight fill tests also matched. The 262K choice is based on those same-output measurements. The earlier 32K sampled tests still show the cost of slow SSD reads.
 
+## Two slots · setup and scheduling
+
+Each server uses `--batch 2 --max-context 262144 --kv int8 --kv-resident 65536` and direct SSD PLE. The engine provisions a solo session as well as both slots. KV streaming keeps 65,536 cells per QSA layer on device and the full KV backing in 2.58 GiB of pinned host memory per session, approximately 7.74 GiB total. This memory holds conversation state. The PLE table stays on disk. A pair of HTTP clients starts at a barrier. Each asks for 512 greedy IDs, one story and one code request, with different prefixes and no prompt cache. Timing comes from the engine's token iterator before HTTP buffering. The five fixed 256-token checks run serially on each server, so they exercise the solo path. Paired output comparisons are separate.
+
+With the engine's default STRATA_BATCH_DECODE_SHARE=0.5, the first writer gets half a chunk's reading time between chunks of the second input. On the first 131,072-token pair, one answer ended 32.92 seconds before the other emitted its first token. To measure concurrent decode, also test all three modes with STRATA_BATCH_DECODE_SHARE=0. This pauses the first writer during the other prompt read. It can cause long stalls for interactive users. Aggregate decode counts IDs strictly after the later first token through the earlier last token, divided by that overlap. Paired prompt rate divides total input tokens by elapsed time from the first engine entry to both first tokens, including admission and scheduling. It is an effective user workload rate.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
