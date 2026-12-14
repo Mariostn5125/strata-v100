@@ -36,6 +36,21 @@ DFlash2 used the Q4_0 selector pack from $MODELS/dflash2-pack, --spec 8, --draft
 
 The first DFlash2 start warned of slow direct reads. The repeat ran both servers in reverse order under one exclusive lock. DFlash2 then gained 2.81% code, 0.96% story and 27.83% think. Its pooled think gain was 15.37%. Keep both observations. The first run cannot establish the drafter's isolated cost. The think case is a train problem with thinking tags disabled.
 
+## One slot · 262,144 context · direct SSD PLE and full int8 KV on device
+
+The 262K recommendation is $MODELS/unbound14-pack/strata-v100-unbound14-262k.json. This uses the merged build with DFlash2, 8,192 prefill and 3,584 MiB requested reserve. STRATA_OWNED_PRICE=exact prices the real prefill scratch, STRATA_PF_W16_CACHE_MIB=0 keeps extra FP16 weights out, and --conversation-cache-mib 0 disables parked conversations. It keeps all 10,240 experts resident. Only the test copies ran on localhost port 8097. Deployment settings match ctxdf except for host, port, log, cwd and test isolation variables.
+
+Each cell averages two requests, temperature zero, 512 output tokens each. The same 61-token story instruction is used for short decode. Long inputs include the story task following synthetic records. No prompt reuse was reported. Long rates include all prompt tokens.
+
+| Test | DFlash2 prompt | DFlash2 decode | MTP prompt | MTP decode |
+|---|---:|---:|---:|---:|
+| Short | — |137.45| — |129.60|
+| 32,768 |3126.90|130.40|3103.45|121.55|
+| 131,072 |2916.00|126.35|2912.40|114.15|
+| 256,000 |2698.85|121.25|2697.35|113.15|
+
+ctxdf peaked at 27,349 MiB used, 5,418 MiB minimum free. ctxmtp peaked at 27,709 MiB, 5,058 MiB minimum free. DFlash2 led decode at every depth, +10.7% at 128 Ki and +7.2% at 250 Ki, with near-equal prompt rates. Both matched all 1,280 fixed greedy IDs against unmodified main. Comparing the two drafters directly, all 4,096 generated IDs across the eight fill tests also matched. The 262K choice is based on those same-output measurements. The earlier 32K sampled tests still show the cost of slow SSD reads.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
