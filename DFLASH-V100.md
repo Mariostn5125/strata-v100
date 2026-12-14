@@ -519,3 +519,13 @@ Layers with equal types keep their existing dispatch. The v7 code bypasses fused
 paths that expect one type for the concatenated matrix.
 
 Offline tests passed for the packer (38/38) and intake (41 passed, one skipped).
+
+### GPU parity
+
+`build-v100/mixed_gateup_parity` passed on all 11 mixed layers on the V100 host. For
+one real expert per layer, the mixed call produced bit-identical gate and up
+floats to the two independent homogeneous calls. The interleaved FP16 fallback
+matched independent dequantization for every row. The int8 test kept each real
+gate and down matrix, encoding an exactly representable up matrix in the two
+formats. All 37 output rows (one full tile and five remaining entries) matched
+bit for bit. These checks isolate the kernels from cross-engine numerical drift.
