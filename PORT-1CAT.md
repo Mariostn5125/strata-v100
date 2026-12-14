@@ -278,3 +278,19 @@ prefill 3107.80 / 3236.28. Fixed-output throughput +2.37% over base.
 Recheck against base3. The next HC experiment uses two rows per warp
 in down and unrolls the independent rows in up to overlap K=128 loads.
 The two grids currently have just 72 and 128 blocks for 80 SMs.
+
+09:43 UTC. The fresh base3 run on base.bin completed four passes with
+RAM locked. compare.py checks the full argument list, baseline env, RAM
+lock, prompt lengths and each raw input/output vector against base.ids.
+Use this reference for final comparisons. Fixed throughput is 1,530 divided
+by the six summed decode durations. Sampled throughputs are arithmetic means.
+
+| Arm | Story | Code | Think | 3,274 | 13,324 | Greedy story | Greedy roleplay | Greedy all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| base3 |130.21|174.99|179.50|2969.28|3081.40|128.39|123.15|143.32|
+| final |131.00|179.16|183.72|3107.80|3236.28|131.34|125.51|146.02|
+| Change |+0.60%|+2.39%|+2.35%|+4.67%|+5.03%|+2.30%|+1.92%|+1.89%|
+
+The first decode combination misses the gate. The wide build at 9013ae50d
+uses 113/115 registers for down at 3/4 rows and 51/61 for up, no stack or
+local bytes. It retains W2 and P for a comparison to final.
