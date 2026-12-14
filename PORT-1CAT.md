@@ -151,6 +151,20 @@ Trial HC (e415870d2) allows the existing sm_70 split up and down reductions
 independently. The warp GDN trial will affect verifier reads. The traced
 batched commit already uses a different, high-throughput kernel.
 
+## Configuration control
+
+At 08:58 UTC I found that the source launch JSON had changed while this
+job ran. base.json preserves the 06:31 copy with --ple-io ram. Later
+copies picked up --ple-io direct, manual drafting, no saved draft costs,
+no learned profile and a 1,200-second silence limit. The engine logs
+confirm direct reads for alltrace, pwarp, clean and base2. **Exclude
+those labels from all fast-path speed comparisons**, including the second
+trace table below. The result file retains those measurements for audit.
+The original baseline, Q, P, HC, W13, W2, G and R all logged the RAM lock.
+As of 08:59, config.py clones the private base.json. The queued final and
+prompt2 copies were corrected before starting their servers. No edits to
+the shared config. Repeat the late measurements with the original settings.
+
 ## Throughput and ID checks
 
 base.ids holds six temperature-zero input/output pairs. Prompt lengths are
@@ -220,7 +234,7 @@ HC + W2 for decode and P for prefill. The older binaries remain available
 to reproduce the individual trials. The grant remains open. Queued behind
 the shared lock for the prompt recurrence and second profile since 07:44.
 
-## Second Nsight trace · 08:22 UTC
+## Excluded second trace · 08:22 UTC (direct PLE)
 
 alltrace.ids matches pro.ids on both the 96-ID story and 12-ID prompt
 response. comparetrace.py compares the same NVTX boundaries. The diagnostic
