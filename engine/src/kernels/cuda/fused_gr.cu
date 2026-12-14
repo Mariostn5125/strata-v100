@@ -4868,7 +4868,22 @@ template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cud
         const char* v = std::getenv("STRATA_GR_Q8_UP_MODE");
         return (v && std::atoi(v) == 2) ? 2 : 1;
     }();
-    const bool ts = (ts_env >= 0) ? (ts_env != 0) : hc_q8_sm80_fast();
+    bool ts = (ts_env >= 0) ? (ts_env != 0) : hc_q8_sm80_fast();
+#if defined(STRATA_EXPERIMENTAL_SM60) && defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+    // Decouple the HC butterfly from dense MMVQ. The unrolled Q8_0
+    // projections require STRATA_TSUM=0, but HC uses separate weights.
+    static const bool hc70 = [] {
+        const char* v = std::getenv("STRATA_V70_HC");
+        return v && std::atoi(v) == 1;
+    }();
+    if (hc70 && !ts) {
+        int device = 0, major = 0, minor = 0;
+        ts = cudaGetDevice(&device) == cudaSuccess &&
+             cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device) == cudaSuccess &&
+             cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device) == cudaSuccess &&
+             major == 7 && minor == 0;
+    }
+#endif
     const bool pfs = (pfs_env >= 0) ? (pfs_env != 0) : hc_q8_sm80_fast();
     if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0, (void*) st);
     if (ts && pfs) launch_down_fast_pfs<T>(m, part, ssg, st);
