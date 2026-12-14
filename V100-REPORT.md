@@ -1,3 +1,11 @@
+# Lossless v1.4 · the V100 host · 14 Dec 2026 UTC
+
+Branch v100-lossless starts at 39683b26f and merges mixed-gateup 191fd7161 in 13e1806f5. The split trunk and tokenizer now come from $MODELS/unbound14-mixed-pack. This preserves the original routed weights, including unequal gate and up formats. See DFLASH-V100.md for the expert byte checks. “Lossless” here means no additional expert requantization and token parity within Strata. The model's existing quantization remains. Earlier uniform-pack results are historical.
+
+Reference and candidates use explicit direct PLE on SSD, no table preload or RAM lock, prefill 8,192 in private buffers, int8 KV, 262,144 tokens per slot and the 512-thread mixed gate/up setting. Their prompt boundaries follow the mixed reference's private-buffer policy, so the uniform pack's two opt-in equal splits are disabled. The reference executable is ./build-v100/strata, DFlash2 width 8 at 0.35. Added the same memory controls to all launches. The candidate uses build-lossless on CUDA 12.8 with sm_70 Release. The two-slot trial uses the existing v1.4 IQ4_NL MTP drafter in unbound14-pack and 65,536 resident KV cells per session, with --batch-mtp and STRATA_BATCH_DECODE_SHARE=0. No uniform trunk weights are used.
+
+Test files live in ./cfg/lossless. longref.py takes the host lock, checks the grant, time reservations and empty GPU list and monitors VRAM at 200 ms intervals. It uses port 8097. Five fixed greedy requests of 256 IDs precede the extended tests. The earlier archive story/code fixtures are unchanged. Compare the 512 generated IDs per request using the full prompt ID hash as key, independent of slot admission order. Paired decode is the aggregate over the common interval from the later first ID to the earlier last ID.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
