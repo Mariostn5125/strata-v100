@@ -550,3 +550,24 @@ bench.py passes gave 129.33 / 178.78 / 184.52. Two RP passes gave
 3%. Remove mode 2. The remaining mode has a device and serial-request
 guard. The host window_rule_test passed, including all five depths,
 the 16-round horizon and clamping of accepted suffix extensions.
+
+10:20 UTC. The e_orig check used base.bin and generated 256 IDs for
+each of the four long chats and twice for the 111-ID bench.py train
+prompt at temperature zero. The fourth chat ran at 119.6 tok/s, 23 of
+38 lookup drafts accepted in 10 windows. A retrospective trigram
+match had a correct next token at 32 positions and a possible three-token
+continuation at 22. These are counts of overlapping positions, not
+disjoint tokens saved. The fixed baseline is e_ref, same release as ref3.
+
+Independent E trials on release.bin follow the standard suffix default
+of three tokens with up to 12 verifier rows. e_chain appends up to three
+lookup drafts after MTP on matches of three or more, retaining the 12-row
+limit. e_cons enables the V2 suffix index with consensus or a single match
+of at least six. e_cap restricts lookup to eight rows, which also lets
+Strata keep its sm_70 split GDN default. No speed difference on e_cap
+can be attributed solely to shorter lookup windows.
+
+D repeats use adaptive.bin, SHA-256
+e4253617ac80b1888d73ab8c43ffdda8380312f0722b4d653c88f118825f8df5.
+d_confirm repeats mode 1 on the reduced build. d_gate additionally tests
+the existing --spec-min-p 0.30 to end a chain on low confidence.
