@@ -21,6 +21,21 @@ Use explicit `--ple-io direct`. Updated the previous 32K MTP launch copy in unbo
 
 Direct opens the SSD reader and releases the mapping. The engine's default bounded row cache is enabled. No PLE table lock or full-table preload. The read probe reported 358,462 rows/s. mmap was sensitive to page faults, with thousands of major faults per request and 0 MB of expert reads during decode. Story rose from 20.1 to 45.5 tok/s across its two runs but remained well below direct. The RAM numbers are from the prior session, so small differences include session variance.
 
+## Merged sm_70 engine · 32,768 context
+
+DFlash2 used the Q4_0 selector pack from $MODELS/dflash2-pack, --spec 8, --draft-conf 0.35, block-input taps, English draft vocabulary and no fallback. The log confirmed the drafter was active without MTP. MTP used the v1.4 IQ4_NL drafter and --spec 3. Both use direct PLE, the same V100_EQUAL and Q8 switches and private prefill buffers. Two bench.py passes per start. Every start reproduced all 256 IDs for each of code, story, math, data and text. Minimum free VRAM was 8,154 MiB DFlash2 and 8,024 MiB MTP.
+
+| Arm | SSD probe rows/s | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|---:|
+| ssdmtp |351369|177.25|125.08|179.35|2976.45|3088.55|
+| ssddf |13549|156.90|93.85|185.07|2509.10|3029.00|
+| ssddf2 |212903|180.97|128.18|223.90|2906.30|3102.05|
+| ssdmtp2 |77226|176.03|126.95|175.15|2909.40|3092.10|
+| MTP pooled | |176.64|126.01|177.25|2942.92|3090.32|
+| DFlash2 pooled | |168.94|111.01|204.49|2707.70|3065.53|
+
+The first DFlash2 start warned of slow direct reads. The repeat ran both servers in reverse order under one exclusive lock. DFlash2 then gained 2.81% code, 0.96% story and 27.83% think. Its pooled think gain was 15.37%. Keep both observations. The first run cannot establish the drafter's isolated cost. The think case is a train problem with thinking tags disabled.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
