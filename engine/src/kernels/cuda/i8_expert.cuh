@@ -563,7 +563,7 @@ __device__ __forceinline__ int i8_row_t(const uint4 (&w)[2], const uint4& rc, co
 // rows tx + 16 (2 half + i2)) and one entry of each 8-entry slice (entry ty % 8 + 8 js), so a block with 6 entries runs one slice with all 256 threads busy
 // where the 16-entry slice left 10 of 16 entry rows computing nothing.  Every (row, entry) accumulates the same terms in the same order: bit-identical output.
 // The gate/up epilogue needs the gate (row pair 0) and up (row pair 1) values of one entry together: the up half hands them over through shared memory.
-template <int T, bool GU, int TM, bool NR, bool GG = false>
+template <int T, bool GU, int TM, bool NR, bool GG = false, bool VOLTA = false>
 __global__ void __launch_bounds__(I8_NT)
 i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start, const int32_t* __restrict__ n_groups,
           const int32_t* __restrict__ tile_off, const int32_t* __restrict__ ent_idx, const block_q8_1* __restrict__ A,
@@ -584,7 +584,10 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
     auto s_src = [&](int i) -> int& { return *(int*) (s_r + (i >> 2) * I8_RS + 16 + (i & 3)); };
 
     const int ng = *n_groups;
-    const int ti = blockIdx.x;
+    // With Q4_K on Volta, adjacent CTAs work on the same expert
+    // and token tile. Reuse its gathered activation rows from cache.
+    const int ti = VOLTA ? blockIdx.y : blockIdx.x;
+    const int tile = VOLTA ? blockIdx.x : blockIdx.y;
     if (ti >= tile_off[ng]) return;
     int lo = 0, hi = ng - 1;
     while (lo < hi) {   // the largest group whose first tile is <= ti
@@ -598,7 +601,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
     I8P blob = i8_uniform(I8_GPTR(grp_ptr[g]));
     const int tid = threadIdx.x, tx = tid & 15, ty = tid >> 4;
 #if defined(STRATA_I8_DBG)
-    if (tid == 0 && blockIdx.y == 0 && ti < 3)
+    if (tid == 0 && tile == 0 && ti < 3)
         printf("i8 dbg T=%d GU=%d TM=%d ti=%d ng=%d total=%d g=%d e_lo=%d e_hi=%d blob=%p A=%p hq=%p out=%p tok=%p\n", T, (int) GU, TM, ti, ng,
                tile_off[ng], g, e_lo, e_hi, (const void*) blob, (const void*) A, (const void*) hq, (const void*) out, (const void*) ent_idx);
 #endif
@@ -637,8 +640,8 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
     // the weight sub-block of this thread: row wr of the tile, 32 values wp of each stage
     const int wr = tid >> 2, wp = tid & 3;
     uint32_t row_off;
-    if constexpr (GU) row_off = (uint32_t) ((wr >= 32 ? L.up_off : (size_t) 0) + (size_t) (blockIdx.y * 32 + (wr & 31)) * wrb);
-    else row_off = (uint32_t) (L.down_off + (size_t) (blockIdx.y * 64 + wr) * wrb);
+    if constexpr (GU) row_off = (uint32_t) ((wr >= 32 ? L.up_off : (size_t) 0) + (size_t) (tile * 32 + (wr & 31)) * wrb);
+    else row_off = (uint32_t) (L.down_off + (size_t) (tile * 64 + wr) * wrb);
     const I8Off woff = i8_offs<T>(row_off, wp);
     // the activation blocks of this thread (the first 4 BM threads, a whole number of waves): q8_1 block (tid & 3) of row (tid >> 2) of the tile, 9 dwords
     I8P const abase = I8_GPTR(A);
@@ -649,7 +652,21 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
         a_vo = (uint32_t) ((size_t) (src >= 0 ? src : 0) * (size_t) ((K / 32) * 36) + (size_t) (tid & 3) * 36);
     }
 
-    auto load_w = [&](int st, uint32_t (&r)[I8NR<T>]) { i8_load<T>(blob, woff, st, r); };
+    auto load_w = [&](int st, uint32_t (&r)[I8NR<T>]) {
+        if constexpr (VOLTA) {
+            // Gate/up and down are 16-byte aligned, including each 144-byte
+            // superblock. Retain the original low/high nibble assignment.
+            static_assert(T == 12);
+            const auto* v = reinterpret_cast<const uint4*>(blob + row_off + (st / 2) * 144);
+            const int pair = 1 + (st & 1) * 4 + (wp & 2);
+            const uint4 data[3] = {v[pair], v[pair + 1], v[0]};
+#pragma unroll
+            for (int i = 0; i < 3; ++i) {
+                r[4*i] = data[i].x; r[4*i+1] = data[i].y;
+                r[4*i+2] = data[i].z; r[4*i+3] = data[i].w;
+            }
+        } else i8_load<T>(blob, woff, st, r);
+    };
     auto store_w = [&](int b, int st, const uint32_t (&r)[I8NR<T>]) {
         uint32_t q[8], w[I8NW<T>];
         int m0, m1;
@@ -815,7 +832,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
                     for (int o = 8; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
                     if (e < e_hi) {
                         const float d_inv = 127.0f / amax;
-                        block_q8_1* hb = hq + (size_t) e * nb + blockIdx.y;
+                        block_q8_1* hb = hq + (size_t) e * nb + tile;
                         hb->qs[tx] = i8_code(h0, d_inv, amax);
                         hb->qs[tx + 16] = i8_code(h1, d_inv, amax);
                         if (tx == 0) i8_put_scale(hb, amax, d_inv);
@@ -827,7 +844,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
             for (int j = 0; j < NJ; ++j) {
                 const int e = e_lo + ey + 8 * j;
                 if (e < e_hi) {
-                    float* o = out + (size_t) ent_idx[e] * L.n_embd + (size_t) blockIdx.y * 64 + tx + 32 * half;
+                    float* o = out + (size_t) ent_idx[e] * L.n_embd + (size_t) tile * 64 + tx + 32 * half;
 #pragma unroll
                     for (int i = 0; i < 2; ++i) o[16 * i] = acc[j][i];
                 }
@@ -849,7 +866,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
             for (int o = 8; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
             if (e < e_hi) {
                 const float d_inv = 127.0f / amax;
-                block_q8_1* hb = hq + (size_t) e * nb + blockIdx.y;
+                block_q8_1* hb = hq + (size_t) e * nb + tile;
                 hb->qs[tx] = i8_code(h0, d_inv, amax);
                 hb->qs[tx + 16] = i8_code(h1, d_inv, amax);
                 if (tx == 0) i8_put_scale(hb, amax, d_inv);
@@ -860,7 +877,7 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
         for (int j = 0; j < TM; ++j) {
             const int e = e_lo + ty + 16 * j;
             if (e < e_hi) {
-                float* o = out + (size_t) ent_idx[e] * L.n_embd + (size_t) blockIdx.y * 64 + tx;
+                float* o = out + (size_t) ent_idx[e] * L.n_embd + (size_t) tile * 64 + tx;
 #pragma unroll
                 for (int i = 0; i < 4; ++i) o[16 * i] = acc[j][i];
             }

@@ -7562,6 +7562,21 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
     i8_tiles_kernel<<<1, 256, 0, s>>>(grp_start, n_groups, bm, tile_off);
     I8Args a{grp_ptr, grp_start, n_groups, tile_off, ent_tok, ent_dst, (const block_q8_1*) x_q8_1, hq, out, L,
              cap_entries / bm + cap_groups, i8_env_int("STRATA_I8_BISECT", 0), i8_n8_takes(i8_switch_parse(std::getenv("STRATA_I8_N8")), tm), gg};   // 8-entry slices: tile 2 by default, 2-4 with STRATA_I8_N8=1, none with 0
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
+    if (vo.on && tm == 3 && !a.n8 && !a.bisect && L.gu_type == 12 && L.d_type == 12 &&
+        L.n_embd == 2048 && L.n_ff == 512 && L.gu_row == 1152 && L.d_row == 288 &&
+        (L.up_off | L.down_off) % 16 == 0 && i8_env_int("STRATA_V70_PREFILL", 0) == 1) {
+        constexpr size_t bytes = I8Smem<12, 3>::bytes;
+        i8_kernel<12, true, 3, false, false, true><<<dim3(16, a.tiles_ub), I8_NT, bytes, s>>>(
+            a.grp_ptr, a.grp_start, a.n_groups, a.tile_off, a.ent_tok, a.x, a.hq, a.out, L, 0);
+        i8_note_launch(true, tm, bytes);
+        i8_kernel<12, false, 3, false, false, true><<<dim3(32, a.tiles_ub), I8_NT, bytes, s>>>(
+            a.grp_ptr, a.grp_start, a.n_groups, a.tile_off, a.ent_dst, a.hq, nullptr, a.out, L, 0);
+        i8_note_launch(false, tm, bytes);
+        check("native_expert_i8 (Volta)");
+        return;
+    }
+#endif
     switch (L.gu_type) {
         case 16: i8_launch<16, true>(tm, a, s); break;
         case 17: i8_launch<17, true>(tm, a, s); break;
