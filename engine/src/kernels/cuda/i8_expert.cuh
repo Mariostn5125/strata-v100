@@ -657,13 +657,17 @@ i8_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restr
             // Gate/up and down are 16-byte aligned, including each 144-byte
             // superblock. Retain the original low/high nibble assignment.
             static_assert(T == 12);
+            if ((reinterpret_cast<uintptr_t>(blob) & 15u) != 0) {
+                i8_load<T>(blob, woff, st, r);
+                return;
+            }
             const auto* v = reinterpret_cast<const uint4*>(blob + row_off + (st / 2) * 144);
             const int pair = 1 + (st & 1) * 4 + (wp & 2);
             const uint4 data[3] = {v[pair], v[pair + 1], v[0]};
 #pragma unroll
             for (int i = 0; i < 3; ++i) {
-                r[4*i] = data[i].x; r[4*i+1] = data[i].y;
-                r[4*i+2] = data[i].z; r[4*i+3] = data[i].w;
+                r[4 * i] = data[i].x; r[4 * i + 1] = data[i].y;
+                r[4 * i + 2] = data[i].z; r[4 * i + 3] = data[i].w;
             }
         } else i8_load<T>(blob, woff, st, r);
     };

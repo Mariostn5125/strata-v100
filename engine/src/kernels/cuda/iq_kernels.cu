@@ -7531,7 +7531,7 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
     I8Args a{grp_ptr, grp_start, n_groups, tile_off, ent_tok, ent_dst, (const block_q8_1*) x_q8_1, hq, out, L,
              cap_entries / bm + cap_groups, i8_env_int("STRATA_I8_BISECT", 0), i8_n8_takes(i8_switch_parse(std::getenv("STRATA_I8_N8")), tm), gg};   // 8-entry slices: tile 2 by default, 2-4 with STRATA_I8_N8=1, none with 0
 #if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-    if (vo.on && tm == 3 && !a.n8 && !a.bisect && L.gu_type == 12 && L.d_type == 12 &&
+    if (vo.on && tm == 3 && !a.n8 && !a.bisect && a.tiles_ub <= 65535 && L.gu_type == 12 && L.d_type == 12 &&
         L.n_embd == 2048 && L.n_ff == 512 && L.gu_row == 1152 && L.d_row == 288 &&
         (L.up_off | L.down_off) % 16 == 0 && i8_env_int("STRATA_V70_PREFILL", 0) == 1) {
         constexpr size_t bytes = I8Smem<12, 3>::bytes;
@@ -8096,6 +8096,9 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                               L.d_type == 22 || L.d_type == 23 ||
                               L.d_type == 42 || L.d_type == 40 || (L.d_type == 20 && !gfx1151_exp8(dev_d)));
     if ((em0d == 7 || em0d == 8) && lds_down_ok) {
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
+        static const bool down70 = i8_env_int("STRATA_V70_W2", 0) == 1;
+#endif
         const dim3 gl((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) cap_groups);
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
 #define STRATA_DOWN_LDS_PDL(T) launch_pdl(native_down_lds_kernel<T>, gl, dim3(256), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out)
@@ -8116,7 +8119,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         } else
 #endif
 #if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-        static const bool down70 = i8_env_int("STRATA_V70_W2", 0) == 1;
         if (down70 && fused_gu && !w64_tc_gu_done && L.gu_type == 12 && L.d_type == 12 &&
             L.n_embd == 2048 && L.n_ff == 512 && L.d_row == 288 && cap_groups <= 32 &&
             !gu_nt512() && i8_volta().on) {
