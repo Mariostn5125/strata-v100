@@ -184,3 +184,9 @@ It pipelines the next key dot alongside the current query dot on the
 same updated state, using a warp of eight columns × four ordered partials.
 The input vectors are distributed over lanes and only one lane group
 writes the output. The original FP32 order within each dot is preserved.
+
+07:19 UTC. HC 131.40 / 179.15 / 184.07 decode, 2972.85 / 3087.90
+prefill. All 1,536 IDs matched. Greedy generation time over all six
+requests improved by 2.42% in throughput. Sampled story +1.31%. HC alone
+does not clear the threshold. Compare individual HC kernel times in a
+second trace before evaluating a combined decode path.
