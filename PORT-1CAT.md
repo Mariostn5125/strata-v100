@@ -611,3 +611,8 @@ graph and cost policy. Sampled 128.25 / 173.70 / 181.12. Reject.
 4,096 IDs. Story / code / think 129.48 / 179.95 / 180.92. RP 128.95 /
 120.35 / 116.20 and 122.40 on call. No sampled or RP result beat the
 pooled ref3 and e_ref control by 3% with this change alone.
+
+10:40 UTC. e_cap passed 4,096 IDs. It reached 125.65 / 179.10 / 178.10,
+long chats 127.60 / 118.65 / 114.85 and 119.80 on call. Four-chat
+mean 120.05 vs 120.01 (+0.03%). Reject. No E trial beat noise. Keep
+the original Strata suffix settings with MTP.
