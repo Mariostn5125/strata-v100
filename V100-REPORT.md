@@ -51,6 +51,22 @@ Peak 28,933 MiB used and minimum 3,834 MiB free for both solo and residentref. R
 
 These are sampled runs with different warm-up histories. Treat them as launch observations. No kernel gain is inferred. The earlier 191/133/222 result was measured with RAM PLE at 32K.
 
+## Lossless two-slot result
+
+Published $MODELS/unbound14-mixed-pack/strata-v100-unbound14-lossless-262k-batch2.json. The two-slot server matched all 1,792 standard and extended IDs, 1,280 Job 2 replay IDs and 8,192 paired IDs against the fresh reference. Its only difference from the separate 32K archive is again think at 190. The log confirmed two MTP slot drafters, 10,240 experts resident, 29,679 MiB peak used and **3,088 MiB minimum free**. Both slots accepted 256,000 prompt IDs and generated 512 IDs each in both passes. PLE stayed on SSD. Streaming int8 KV uses approximately 7.74 GiB of pinned host memory across the two slots and solo session.
+
+| Input per slot | Pair prompt | Story decode | Code decode | Aggregate decode | Overlap s | Pair wall s |
+|---|---:|---:|---:|---:|---:|---:|
+| Short | — |79.59|95.81|175.41|5.32|6.52|
+| 32,768 |2939.12|64.13|77.82|141.96|6.59|29.83|
+| 131,072 |2749.18|56.37|67.75|124.12|7.49|104.44|
+| 256,000 |2536.95|46.80|56.58|103.38|9.02|212.76|
+
+The pair prompt rate includes scheduling through both first tokens. Decode uses only the overlap after both prompts, excluding prefill stalls. This setting can pause the first stream for about 101 seconds when another client fills 250 Ki. Choose the single-slot configuration unless concurrent requests are needed. Both JSONs were checked against their test copies. Production and the existing service were left alone.
+
+- Single-slot JSON SHA-256 378fc6565b13c557a51849125ea81f1424e93b2e0eda84cab9021daf36a9e63c
+- Two-slot JSON SHA-256 7126e8e39fee69da961678ff8519e36454682144cb3c5d31713c2e3e5292cc7d
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
