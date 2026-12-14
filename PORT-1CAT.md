@@ -167,3 +167,7 @@ copy. Keep both data points and repeat the reference before final selection.
 | Arm | Story | Code | Think | 3,274 | 13,324 | IDs |
 |---|---:|---:|---:|---:|---:|---|
 | base |129.70|176.30|177.93|2135.5 / 2989.1|3088.8|1,536 reference|
+| Q |130.03|177.93|181.65|2930.9|3082.4|1,536/1,536|
+
+07:11 UTC. Q packed 110 matrices at 1,275 MiB extra. Story +0.25%,
+code +0.92%, think +2.09%. No gain beyond noise. Reject Q.
