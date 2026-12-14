@@ -266,7 +266,7 @@ PACK_NAME = "qwen3.8-flash-next-dflash2.q4_0.pack"
 PACK_BYTES = 522458112       # the Q4_0 pack tools/dflash2_pack.py --q4_0 makes from the pinned safetensors file, and its SHA-256
 PACK_SHA256 = "cda40d62d0eb8f37ed6e272142641a1d2f0de4a32f9e14d0416e7a71534849f1"
 
-# RadixArk/Qwen4-35B-A3B-Dflash2 (Apache-2.0), pinned to one revision for Qwen4-35B-A3B on NVIDIA (sm_75+).
+# RadixArk/Qwen4-35B-A3B-Dflash2 (Apache-2.0), pinned to one revision for Qwen4-35B-A3B on NVIDIA (sm_70+).
 # Kept under its own filenames in <data_dir>/dflash2/ so Qwen3.8-Flash-Next and Qwen4-35B-A3B coexist in one data folder.
 QWEN4_REPO = "RadixArk/Qwen4-35B-A3B-Dflash2"
 QWEN4_REVISION = "e2d573467f835d61d460885e34eb2b0fdd52f187"
@@ -960,18 +960,18 @@ def qwen4_sm_number(archs: Any) -> int | None:
 
 
 def qwen4_cuda_arch_ok(backend: str | None, archs: Any = None) -> bool:
-    """Qwen4 DFlash2 CUDA architecture gate: NVIDIA CUDA sm_75+ (Turing, Ampere, Ada, Hopper, Blackwell, DGX Spark)."""
+    """Qwen4 DFlash2 CUDA architecture gate: NVIDIA CUDA sm_70+ (Volta, Turing, Ampere, Ada, Hopper, Blackwell, DGX Spark)."""
     if str(backend or "").strip().lower() != "cuda":
         return False
     first = first_arch(archs)
     if not first:
         return True
     sm = qwen4_sm_number(archs)
-    return sm is not None and sm >= 75
+    return sm is not None and sm >= 70
 
 
 def qwen4_arch_ok(backend: str | None, archs: Any = None) -> bool:
-    """Qwen4 DFlash2 backend/architecture gate: NVIDIA CUDA sm_75+ or Intel Arc SYCL (gated by binary capability probe)."""
+    """Qwen4 DFlash2 backend/architecture gate: NVIDIA CUDA sm_70+ or Intel Arc SYCL (gated by binary capability probe)."""
     be = str(backend or "").strip().lower()
     if be == "sycl":
         return True
@@ -1057,7 +1057,7 @@ QWEN4_STRATA_CONF = 0.5
 
 def qwen4_hardware_support(backend: str | None, archs: Any = None, model_name: str | None = None, *,
                            engine: str | os.PathLike[str] | None = None, strata_tier: bool | None = None) -> Support:
-    """Can this computer run Qwen4 DFlash2, and what was measured on this card? NVIDIA CUDA sm_75+ or Intel Arc SYCL with a capable engine."""
+    """Can this computer run Qwen4 DFlash2, and what was measured on this card? NVIDIA CUDA sm_70+ or Intel Arc SYCL with a capable engine."""
     if not qwen4_arch_ok(backend, archs):
         return Support(False, "none", "")
     tier = is_qwen4_strata_tier(model_name, backend=backend) if strata_tier is None else strata_tier
@@ -1122,7 +1122,7 @@ def qwen4_vram_gb(data_dir: str | Path | None = None, engine: str | os.PathLike[
 
 def qwen4_window_for(backend: str | None, archs: Any = None, vram_mib: float | None = None,
                      slots: int | float | None = None, *, strata_tier: bool = False) -> int:
-    """Measured `--spec` window width for Qwen4-35B-A3B DFlash2 on NVIDIA (`sm_75+`):
+    """Default `--spec` window width for Qwen4-35B-A3B DFlash2 on NVIDIA (`sm_70+`):
     - `.strata` (`strata-q4-lite`): 5 (`--spec 5 --draft-conf 0.5` avoids low-acceptance tail expert fan-out, +25..35 tok/s over w=8).
     - GGUF (`strata`): 6 (`--spec 6 --draft-conf 0.35`, 14..15/15 workload wins across sm_120, sm_89, and 12 GB sm_86)."""
     return QWEN4_STRATA_WINDOW if strata_tier else QWEN4_GGUF_WINDOW

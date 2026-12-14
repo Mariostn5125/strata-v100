@@ -1,0 +1,310 @@
+# Qwen4-35B-A3B DFlash2 on the V100 host
+
+Base commit `68d642db5`. Test machine is a single Tesla V100-PCIE-32GB, CUDA 12.8, sm_70.
+The target is the Unbound 40-layer GGUF/pack used by the production configuration. All runs use private copies.
+
+## Recommended the V100 host configuration
+
+Use `./cfg/best.json` on 127.0.0.1 port 8098. It matches the tested
+`dfbest` configuration except for its log filename. Use the Q4_0 selector pack with
+`--draft dflash2 --draft-tap block-input --draft-fallback none --spec 8 --draft-conf 0.35`
+and the English draft vocabulary. The service and its configuration are unchanged.
+The GGUF engine is `build-v100/strata`. Auto continues to select MTP.
+
+### Final Release binary
+
+MTP uses `--spec 3` with the production MTP weights. The comparison uses four MTP calls
+per workload (`mtp3d`, `mtp3e`) and six DFlash2 calls (`dfv8c35c`, `dfbest`, `dfv8c35d`).
+Means are arithmetic averages of the reported decode rates. Acceptance is the sum accepted
+divided by the sum offered, with suffix drafts removed.
+
+| Workload | MTP tok/s | DFlash2 tok/s | Change | MTP acceptance | DFlash2 acceptance |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| code | 164.0 | 183.3 | +11.8% | 1248/1578 (79.1%) | 2105/3459 (60.9%) |
+| story | 114.2 | 118.5 | +3.7% | 874/2228 (39.2%) | 1235/2433 (50.8%) |
+| think | 164.9 | 218.8 | +32.7% | 1195/1490 (80.2%) | 2328/3261 (71.4%) |
+
+### Including the earlier tuned builds
+
+These are all ten calls per workload for each setting. The two additional tuned DFlash2
+runs used the same attention and GEMM changes before specializing convolution. The MTP
+controls include all five server starts. No runs were excluded based on speed or I/O.
+
+| Workload | MTP tok/s | DFlash2 tok/s | Change | MTP acceptance | DFlash2 acceptance |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| code | 163.3 | 182.2 | +11.6% | 3065/3920 (78.2%) | 3529/5714 (61.8%) |
+| story | 115.3 | 120.6 | +4.6% | 2197/5562 (39.5%) | 2054/4039 (50.9%) |
+| think | 167.7 | 221.7 | +32.2% | 2996/3690 (81.2%) | 3874/5394 (71.8%) |
+
+### Interpretation
+
+- Width 8 includes the anchor and up to seven proposals. At confidence 0.35 it gave the best
+  balance across these English workloads. Confidence 0.50 raised acceptance by offering fewer
+  tokens, without a corresponding speed improvement. A higher acceptance fraction alone does
+  not imply faster decoding. For example, MTP accepts more of its proposals on code but offers
+  fewer tokens per round.
+- The largest gain was on the train problem. The benchmark calls this case think and disables
+  reasoning tags. It is not a measurement of long, open-ended reasoning. Story acceptance was
+  about 51%, well above the earlier llama.cpp observation on different text. The small story
+  speed difference is within run-to-run variation.
+- The BF16 selector was competitive in a low-I/O run. The Q4 selector saves about 174 MiB,
+  and greedy GPU time differed by less than 0.5%. The English draft vocabulary is a workload
+  choice. The target still verifies against the full vocabulary.
+- Storage traffic varied substantially despite all 10,240 experts fitting on the GPU. The final
+  three Q4 runs read 1,668, 155 and 3,734 MB across their decode requests. The two untuned
+  DFlash2 controls on the final binary averaged 190.3 / 119.5 / 218.5 tok/s on code, story and
+  think. These sampled runs do not establish an end-to-end speedup over untuned DFlash2.
+  On the same deterministic draft traces, GPU time dropped from about 1.51 to 1.21 ms/round,
+  a 20% reduction. The verifier still accounts for most of the round.
+- The supplied historical production ranges were lower than some of the new MTP runs.
+  All reported percentage changes use the new controls. These results cover a single
+  V100-PCIE-32GB, English prompts and the Unbound target on the V100 host.
+
+## Exact greedy output
+
+Temperature zero, five prompts, 256 output tokens each. The final Release binary matched
+**1,280/1,280 raw token IDs** in all three tests. The plain reference had zero drafts.
+The columns give accepted / offered draft tokens. Only the launch test includes suffix lookup.
+
+| Prompt | IDs matched | Q4, deterministic | Q4, launch settings | BF16, deterministic |
+| --- | ---: | ---: | ---: | ---: |
+| code | 256/256 | 144/232 (62.1%) | 144/236 (61.0%) | 145/229 (63.3%) |
+| story | 256/256 | 106/208 (51.0%) | 106/209 (50.7%) | 105/206 (51.0%) |
+| think | 256/256 | 202/254 (79.5%) | 202/259 (78.0%) | 200/267 (74.9%) |
+| sql | 256/256 | 111/205 (54.1%) | 112/211 (53.1%) | 113/209 (54.1%) |
+| science | 256/256 | 128/218 (58.7%) | 128/218 (58.7%) | 129/226 (57.1%) |
+
+The deterministic comparisons disable suffix lookup, lookup chains and cache reuse.
+The launch test uses normal scheduling and cache settings, enabling lookup on the draft side.
+The fresh undrafted run, the initial reference and the reference with normal scheduling agreed.
+Width 6 and 7 also matched the original reference in the first sweep at confidence 0.35.
+
+On the deterministic prompts the two selectors took 584 rounds at 1.2070 GPU ms/round
+for Q4 and 583 at 1.2015 for BF16. Their proposals can differ. The final Q4 run reproduced
+the original Q4 drafter’s proposals and confidence scores at the logged precision of four
+decimal places across all 584 rounds. The checks cover these prompts and this target.
+
+## Preparation
+
+Packed the supplied RadixArk checkpoint with `terminal/tools/dflash2_pack.py` using
+`--q4_0`, then `--convert-selector`. Both files in `$MODELS/dflash2-pack` have 81 tensors
+and match the Qwen4 pins in `terminal/strata_control/drafting.py`.
+
+| Selector | MB | SHA-256 |
+| --- | ---: | --- |
+| BF16 | 405.4 | 0396fbc9a0569ec33e3890408491ccb1dc7e5c2fc5e771a58763293beed21d29 |
+| Q4_0 | 222.7 | 5998c27230a728413d0011a3f9522ea9f856b1ccd8d7f078c4a3335b62ff008b |
+
+The checkpoint has five GQA layers, 16 query heads, two KV heads, head size 128 and width eight.
+Use `--draft-tap block-input` for layers following 19, 23, 27, 31 and 35.
+
+## Build and dispatch
+
+System CMake 3.25.1 failed to select CUDA C++20. Used CMake 4.5.1 and Ninja with GCC 12.
+
+```sh
+export PATH=/usr/local/cuda-12.8/bin:$VENV/bin:$PATH
+nice -n 19 cmake -S engine -B build-v100 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DSTRATA_ENABLE_CUDA=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_GEOMETRY=q4_lite \
+  -DSTRATA_BUILD_TESTS=OFF -DSTRATA_EXPERIMENTAL_SM60=ON -DCMAKE_CUDA_ARCHITECTURES=70
+nice -n 19 cmake --build build-v100 --target strata -j2
+```
+
+Source inspection shows that `strata` already dispatches to FP32 tiled attention with ordinary loads,
+FP32 K/V and integer dot products on sm_70. Its BF16 and INT8 MMA paths require sm_80 and are
+guarded at compile time and dispatch. Keeping the FP32 path avoids FP16 conversion of the ring.
+The Qwen4 Control gate and the separate .strata loader require sm_75 in the base revision.
+
+The standalone CUDA 12 build also linked successfully. The loader and the optional device profile
+now admit Volta. On sm_70 the standalone drafter calls the same tiled FP32 attention and planar Q8
+merge as the GGUF engine, using the existing allocation of 17 chunks × 8 rows × 16 heads × 130 floats.
+Later devices keep their original dispatch. No standalone inference has been measured.
+
+```sh
+nice -n 19 cmake -S engine/src/q4lite -B build-lite-v100 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DQ4LITE_CUDA_ARCH=70
+nice -n 19 cmake --build build-lite-v100 --target strata-q4-lite -j2
+```
+
+## Validation
+
+The `strata` Release build completed with `q4_lite` geometry, sm_70 only and eight verify
+rows. All CUDA dependencies resolve. Control recognized the actual GGUF binary with a
+supplied sm_70 architecture. The attention-mode and causal-mask host test passed.
+
+The broader drafting tests had 445 passes, two skips and one import error under Python 3.11.
+The failing split-engine test passed separately with a nested string quote in
+`tests/split/test_split_engine.py:739` changed in memory only for Python 3.11 compatibility.
+The pack/vocabulary tests had 13 passes and one skip.
+
+The sm_70-only production `dflash2.cu` object built. CUDA 12.8 `cuobjdump -sass` shows
+DP4A instructions and no HMMA, IMMA, LDGSTS or LDSM. The production implementation therefore
+needs no PTX replacement. Control now permits sm_70 for an explicit DFlash2 launch.
+All seven tests in `test_drafting_qwen4.py` passed, including the new V100 GGUF server arguments.
+Auto remains MTP.
+
+`terminal/tools/dflash2_greedy.py` compares the raw `T` IDs from the persistent engine.
+It checks each response length and proposal counters and rejects a baseline that drafted.
+The comparison passed a synthetic protocol check and caught one deliberately changed ID at index 195.
+The five prompts tokenize to 40, 48, 97, 36 and 35 input tokens respectively.
+
+## the V100 host procedure
+
+Use the guarded runner `bash ./cfg/fair.sh` for the private runs. Each starts under
+`flock /run/gpu.lock` with an open window and an empty compute-process query.
+The supervisor watches for the window closing and cleans up its own child PIDs.
+No service changes. Logs, configs and token IDs stay in that private directory.
+The options below describe completed runs. For new sampled runs use fresh labels and
+matching JSON and log filenames to preserve the mapping to the JSONL records.
+
+- `greedy/plain greedy/df6c35` runs deterministic, temperature-zero checks with no lookup,
+  no checkpoint reuse, no MTP and 256 output tokens each. The server requires `--spec 2`
+  even in the plain config. The tested path supplies `--draft-fallback none`.
+- `bench/mtp3 bench/df6c35` starts the two servers sequentially on loopback port 8098.
+  Use the production target settings, including int8 KV, 32K context, 8192 prefill and mmap experts.
+  The selected vocabulary is `terminal/data/draft_vocab_en.bin` (40,525 entries) for the English suite.
+  Config names encode the maximum verify width and confidence in hundredths, e.g. `df6c35` is
+  `--spec 6 --draft-conf 0.35`. The table names the selector and vocabulary exceptions.
+- This is the requested `bench.py` suite. It uses two sampled calls per workload,
+  512 tokens maximum, temperature 0.6, top-p 0.95 and top-k 20. The train problem is named
+  `think` but the script disables thinking tags for every workload. The greedy train prompt opens
+  the thinking tag. The speed and equality checks answer different questions.
+
+The private server uses a separate home and log directory and sets
+`STRATA_KEEP_LEFTOVERS=1` and `STRATA_OOMD_ROOM=0`. Results are in
+`results.jsonl`. Each label has an engine log with suffix counters.
+
+## Volta tuning
+
+The original short-context attention benchmark passed `ctx + 5000` to a 2,048-key sliding
+window. Every requested length therefore used all 2,047 context keys. The revised benchmark uses
+the requested context, retains wraparound coverage at full length and accepts `q4lite` for causal
+16:2 GQA. The GEMM tool accepts `cols=N` and checks nonuniform weight codes. The CPU-reference
+parity test now also covers the Qwen4 projections and widths 1–8.
+
+The first sweep used the original GPU kernels. Three optimizations were tested separately.
+
+- Center each packed Q4 byte before the integer dot product. Adding 120 to 0–15 stays within a byte.
+  Toggling bit 7 then represents −8 through 7 in two's complement. An exhaustive CPU check
+  passed all 65,536 packed four-byte combinations. This avoids summing each activation column for
+  the zero point. For variant 17, static IDP.4A instructions fell from 288 to 192.
+- Reduce across eight activation columns per warp while preserving the original shuffle order.
+- Split 32 attention queries per block into 16 or 8 with the same 128-key chunks and FP32 accumulation.
+  CUDA 12.8 reports 210 registers/thread and 43,040 shared bytes for 32 queries, 168 and 32,288
+  for 16, and 168 and 26,912 for 8. These figures describe resource usage only.
+
+The signed Q4 table selects variants 46 (small), 47 (gate + up) and 48 (remaining Qwen4
+matrices) by shape. All 240 CPU parity cases passed and 328 comparisons at each of 3 and 8
+output columns matched the reference bitwise. The microbenchmark estimate for all projections
+combined dropped from 668 to about 450 µs per round. Set `STRATA_DF2_SM70=0` to disable
+the new Volta defaults. Manual GEMM overrides remain available.
+
+At width 8 and confidence 0.35 the 16-query and 8-query prototypes matched the baseline's
+seven proposals and reported confidences (four decimals) at all 584 greedy anchors.
+Both also matched the undrafted 1,280 target tokens. The measured GPU time for the drafter
+fell from 1.5121 ms/round to 1.2579 and 1.2345 respectively. At 2,047 context keys the
+8-query kernel took 87.2 µs versus 66.1 µs before tuning and 55.0 µs for 16 queries.
+
+### Integrated attention and GEMM
+
+Keep 128 threads and 16 queries per block on sm_70 for causal 16:2 GQA with 2,064 ring slots.
+The fixed ring modulus and grouping allow constant folding. Each query keeps the same arithmetic
+and order. At all nine lengths the quantized output and FP32 scale bytes matched the original
+kernel. The larger 256-thread block cost extra time at short lengths. Increasing the unroll factor
+from four to eight or 32 saved less than 1 µs in the best cases.
+
+| Context keys | Original µs | Volta µs |
+| ---: | ---: | ---: |
+| 0 | 23.3 | 15.6 |
+| 47 | 39.6 | 23.1 |
+| 128 | 62.5 | 34.3 |
+| 255 | 61.3 | 33.5 |
+| 503 | 61.2 | 46.0 |
+| 512 | 61.5 | 46.1 |
+| 768 | 62.1 | 46.6 |
+| 1,024 | 62.2 | 46.7 |
+| 2,047 with wrap | 65.2 | 49.7 |
+
+The integrated kernels took 1.2244 GPU ms/round (1.2469 wall) at width 8, about 19% below
+the original drafter. All 584 greedy proposal lists and logged confidence values again matched
+the original, as did all 1,280 target tokens versus plain. The CPU-reference GEMM tests passed
+240/240. The synthetic DFlash2 CUDA graph tests passed for 16:2 and 32:8 heads with eight
+captures, eight replays and a rebuild each. The Qwen4 graph hash remained `87d0dd7e7f986e6f`.
+Both engine binaries linked with the optimized kernels.
+
+### Further optimizations
+
+The Qwen4 convolution stride is 512 with 2,048 channels and groups of 16. Specializing these
+dimensions lets the compiler fold integer divisions and bounds checks. Median times over three
+runs of 2,000 calls fell from 2.75 to 2.53 µs for convolution plus quantization and from 6.19
+to 5.26 µs for the residual, RMS and quantization kernel. The output hashes matched.
+The linked Release binary with the specialized kernels took 1.2070 GPU ms/round (1.2294 wall)
+and retained all 584 draft traces and 1,280 undrafted output IDs. With the new kernel
+defaults disabled in the same attention/GEMM build, the drafter took 1.5163 GPU ms/round.
+
+Other experiments did not justify changes. Disabling the forked streams took 1.2368 ms
+and the alternate head took 1.2228 ms, compared with 1.2244 ms before convolution tuning.
+A four-column specialization for short accepted prefixes passed 240 CPU cases, but slowed
+the context projection at three columns from 28.0 to 30.9 µs. Including that change took
+1.2107 ms/round versus 1.2048 for the convolution prototype alone.
+
+## Sampled decode by server run
+
+Each workload cell shows mean generated tok/s and the pooled drafter acceptance rate.
+The log’s suffix lookup counters are subtracted before pooling. OS read MB sums the
+storage reads reported by the engine across the six workload requests, excluding warm-up
+and long prefill. The benchmark asks for `cache_prompt=false`. Logs still show partial
+prompt reuse on the second request. No measurements were discarded.
+
+DFlash2 settings give maximum verify width / draft confidence. The selector is Q4 unless
+marked BF16. The broad vocabulary has 106,299 entries, compared to 40,525 for English.
+The benchmark requests no fixed seed for the two calls per case. Small speed differences can reflect the generated
+text or storage traffic. The raw per-request results are in `results.jsonl`.
+
+### Original kernels
+
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mtp3 | MTP 3 | 168.2 · 77.7% | 119.2 · 38.2% | 179.6 · 85.2% | 12 |
+| df6c35 | DFlash2 6 / 0.35 | 182.0 · 63.6% | 122.9 · 52.1% | 202.7 · 72.8% | 627 |
+| df4c35 | DFlash2 4 / 0.35 | 176.8 · 69.4% | 122.9 · 50.3% | 205.1 · 80.4% | 121 |
+| df8c35 | DFlash2 8 / 0.35 | 197.4 · 63.3% | 120.0 · 45.8% | 224.8 · 71.0% | 13 |
+| df5c35 | DFlash2 5 / 0.35 | 185.4 · 66.9% | 127.2 · 49.4% | 200.7 · 71.8% | 2 |
+| df7c35 | DFlash2 7 / 0.35 | 191.8 · 62.6% | 126.0 · 49.4% | 227.1 · 72.4% | 0 |
+| df6c50 | DFlash2 6 / 0.5 | 193.1 · 73.0% | 123.3 · 63.2% | 223.2 · 76.5% | 0 |
+| df6c20 | DFlash2 6 / 0.2 | 182.9 · 54.0% | 124.3 · 36.4% | 224.6 · 69.4% | 0 |
+| df6c35bf | DFlash2 6 / 0.35 BF16 | 200.6 · 66.5% | 122.0 · 47.1% | 218.1 · 74.9% | 0 |
+| df8c40 | DFlash2 8 / 0.4 | 187.1 · 61.0% | 127.6 · 58.5% | 192.6 · 72.1% | 420 |
+
+### Signed DP4A and tiled attention
+
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mtp3b | MTP 3 | 154.1 · 78.1% | 106.3 · 39.0% | 156.4 · 78.3% | 1,283 |
+| dfv7c35 | DFlash2 7 / 0.35 | 204.2 · 65.6% | 126.3 · 48.2% | 236.3 · 74.4% | 0 |
+| dfv8c35 | DFlash2 8 / 0.35 | 211.9 · 66.8% | 132.1 · 53.4% | 233.9 · 70.4% | 43 |
+| dfv8c50 | DFlash2 8 / 0.5 | 198.2 · 71.7% | 125.3 · 61.0% | 233.4 · 81.0% | 0 |
+| mtp3c | MTP 3 | 166.1 · 77.0% | 122.7 · 41.8% | 172.6 · 82.4% | 0 |
+| dfv7c40 | DFlash2 7 / 0.4 | 194.0 · 66.2% | 127.0 · 53.8% | 224.2 · 75.5% | 82 |
+| dfv8c35bf | DFlash2 8 / 0.35 BF16 | 131.6 · 62.3% | 100.3 · 50.8% | 191.6 · 72.8% | 3,486 |
+| dfv8c40 | DFlash2 8 / 0.4 | 194.9 · 65.2% | 121.8 · 51.4% | 232.1 · 72.7% | 75 |
+| dfv7c50 | DFlash2 7 / 0.5 | 198.3 · 72.6% | 106.3 · 61.8% | 196.1 · 78.3% | 1,242 |
+| dfv7c35bf | DFlash2 7 / 0.35 BF16 | 157.6 · 63.6% | 105.6 · 50.4% | 182.1 · 74.7% | 2,226 |
+| dfv8c35b | DFlash2 8 / 0.35 | 149.4 · 59.5% | 115.5 · 48.6% | 218.3 · 74.7% | 1,370 |
+
+### Final build
+
+The two untuned runs set `STRATA_DF2_SM70=0` on the same binary.
+
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| dfold8c35b | untuned DFlash2 8 / 0.35 | 190.6 · 59.9% | 124.2 · 48.8% | 232.1 · 76.8% | 187 |
+| mtp3d | MTP 3 | 166.2 · 79.5% | 115.8 · 39.1% | 165.1 · 78.8% | 296 |
+| dfv8c35bf2 | DFlash2 8 / 0.35 BF16 | 205.4 · 63.5% | 132.4 · 51.6% | 248.8 · 76.9% | 0 |
+| dfv8c35c | DFlash2 8 / 0.35 | 166.2 · 59.3% | 112.3 · 51.9% | 193.7 · 69.5% | 1,668 |
+| dfv8c25 | DFlash2 8 / 0.25 | 154.8 · 51.2% | 103.3 · 41.5% | 205.1 · 67.6% | 1,906 |
+| dfbest | DFlash2 8 / 0.35 | 199.5 · 62.2% | 130.1 · 51.0% | 238.2 · 73.9% | 155 |
+| dfv8c35std | DFlash2 8 / 0.35 broad | 165.9 · 60.1% | 109.2 · 48.5% | 203.2 · 68.3% | 1,295 |
+| dfold8c35c | untuned DFlash2 8 / 0.35 | 190.1 · 62.0% | 114.7 · 49.4% | 205.0 · 68.9% | 708 |
+| dfv8c35d | DFlash2 8 / 0.35 | 184.1 · 61.1% | 113.2 · 49.4% | 224.7 · 70.8% | 3,734 |
+| mtp3e | MTP 3 | 161.8 · 78.7% | 112.7 · 39.4% | 164.8 · 81.7% | 737 |

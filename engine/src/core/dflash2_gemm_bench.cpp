@@ -1,6 +1,6 @@
 // src/core/dflash2_gemm_bench.cpp - the drafter's Q8/Q4 GEMM (kernels/dflash2.hpp df2_gemm) on random planar weights: GB/s per shape and column count.
 //
-//     dflash2_gemm_bench [iters] [q4|q8] [q4lite]
+//     dflash2_gemm_bench [iters] [q4|q8] [q4lite] [cols=1..8]
 //       q4     : the Q4_0 pack's GEMM (kernels/cuda/dflash2.cu gemm4_*); default is Q8_0 (gemm8_*)
 //       q4lite : Qwen4 DFlash2 shapes; default is Flash-Next DFlash2 shapes
 //
@@ -18,6 +18,7 @@
 
 int main(int argc, char** argv) {
     int iters = 50;
+    int ncols = 8;
     bool q4 = false;
     bool q4lite = false;
     for (int i = 1; i < argc; ++i) {
@@ -27,6 +28,9 @@ int main(int argc, char** argv) {
             q4 = false;
         } else if (std::strcmp(argv[i], "q4lite") == 0) {
             q4lite = true;
+        } else if (std::strncmp(argv[i], "cols=", 5) == 0) {
+            ncols = std::atoi(argv[i] + 5);
+            if (ncols < 1 || ncols > 8) return 2;
         } else if (int n = std::atoi(argv[i]); n > 0) {
             iters = n;
         }
@@ -84,6 +88,17 @@ int main(int argc, char** argv) {
             return 1;
         }
         cudaMemset(wbuf, 0x11, (size_t) sets * set_stride);
+        // Exercise all nibble values and distinguish adjacent rows in the parity
+        // check. Leave the trailing FP16 scales finite (the 0x1111 fill above).
+        uint32_t state = 17;
+        for (int i = 0; i < sh.mats; ++i) {
+            std::vector<uint8_t> codes((size_t) sh.n_out[i] * sh.n_in / (q4 ? 2 : 1));
+            for (auto& v : codes) {
+                state = state * 1664525u + 1013904223u;
+                v = (uint8_t) (state >> 24);
+            }
+            if (cudaMemcpy(wbuf + woff[i], codes.data(), codes.size(), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+        }
         uint8_t* xq = nullptr;
         float *xd = nullptr, *y = nullptr;
         const size_t ny = 8 * total_out;
@@ -105,15 +120,17 @@ int main(int argc, char** argv) {
         std::vector<float> yref;
         std::vector<int> vars = {1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26};
         if (q4) for (int v = 27; v <= 45; ++v) vars.push_back(v);
+#ifndef STRATA_USE_HIP
+        if (q4) for (int v = 46; v <= 48; ++v) vars.push_back(v);
+#endif
         for (int var : vars) {
             strata::kernels::df2_gemm_variant(var);
-            const int ncols = 8;
             {   // bitwise against variant 1
                 strata::kernels::Df2Mat m[3];
                 for (int i = 0; i < sh.mats; ++i) m[i] = {wbuf + woff[i], y + yoff[i], sh.n_out[i], q4};
                 cudaMemset(y, 0, ny * 4);
                 strata::kernels::df2_gemm(m, sh.mats, xq, xd, sh.n_in, ncols, nullptr);
-                cudaDeviceSynchronize();
+                if (cudaDeviceSynchronize() != cudaSuccess) return 1;
                 std::vector<float> hy(ny);
                 cudaMemcpy(hy.data(), y, ny * 4, cudaMemcpyDeviceToHost);
                 if (var == 1) yref = hy;
@@ -128,7 +145,7 @@ int main(int argc, char** argv) {
                 strata::kernels::df2_gemm(m, sh.mats, xq, xd, sh.n_in, ncols, nullptr);
             }
             cudaEventRecord(b);
-            cudaEventSynchronize(b);
+            if (cudaEventSynchronize(b) != cudaSuccess) return 1;
             float ms;
             cudaEventElapsedTime(&ms, a, b);
             const double bytes = (double) per_set;

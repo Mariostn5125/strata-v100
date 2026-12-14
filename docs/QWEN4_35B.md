@@ -296,8 +296,8 @@ Fewer writers buy much faster per-stream decode (4+12: 78-80 tok/s). This is the
 
 ## 13. DFlash2 through the server: opt-in NVIDIA drafting, config-chosen packs, and the Qwen4 tap
 
-**Built-in opt-in support on NVIDIA (`sm_75+`).**  MTP remains the `Auto` default for Qwen4-35B-A3B everywhere; on
-NVIDIA GPUs (`sm_75+`, Turing through Blackwell and DGX Spark `sm_121`) users can opt into **DFlash2** in the app's
+**Built-in opt-in support on NVIDIA (`sm_70+`).**  MTP remains the `Auto` default for Qwen4-35B-A3B everywhere; on
+NVIDIA GPUs (`sm_70+`, Volta through Blackwell and DGX Spark `sm_121`) users can opt into **DFlash2** in the app's
 Drafting menu (`"drafting": "dflash2"` in the run config, or `strata drafting fetch` / `strata launch --drafting dflash2`).
 Control pins `RadixArk/Qwen4-35B-A3B-Dflash2` at revision `e2d573467f835d61d460885e34eb2b0fdd52f187` (Apache-2.0),
 verifies the SHA-256 of `config.json` and `model.safetensors`, packs `qwen4-35b-a3b-dflash2.q4_0.pack` (405.4 MB, 81
@@ -309,17 +309,20 @@ when DFlash2 is not selected):
 
 - **`strata` (GGUF builds: Unsloth `UD-*` and ISTA-DASLab `GSQ-RCO-*`):** `Dflash2Drafter::load` (`engine/src/core/dflash2.cpp`)
   and the CUDA DFlash2 kernels (`engine/src/kernels/cuda/dflash2.cu`) support the Qwen4 geometry (`NH=16, NKV=2, HD=128,
-  hidden=2048`, 512-wide GEMM tiles, `sm_75+`), defaulting to `--spec 6 --draft-conf 0.35` (measured best across `sm_120`,
+  hidden=2048`, 512-wide GEMM tiles, `sm_70+`), defaulting to `--spec 6 --draft-conf 0.35` (measured best across `sm_120`,
   `sm_89`, and 12 GB `sm_86`), including per-slot drafting under `--batch N` and narrower-window retry when a wide verify
   window runs out of VRAM.
 - **`strata-q4-lite` (`.strata` builds: `Compact`, `Balanced`, `Ultra`):** `Q4Dflash2` (`engine/src/q4lite/q4_dflash2_bw.cu`)
-  reports `dflash2=1` in `strata-q4-lite --features` on CUDA, runs on `sm_75+` without `STRATA_NV_Q4`, defaults to
+  reports `dflash2=1` in `strata-q4-lite --features` on CUDA, runs on `sm_70+` without `STRATA_NV_Q4`, defaults to
   `--spec 5 --draft-conf 0.5`, streams tokens after every draft/verify round (`--serve`), honours `STOP` per round, drafts
   both greedy and sampled chat requests, sizes the VRAM reserve before expert placement, and falls back cleanly to MTP (or
   plain decode) with one log line if the pack is missing/damaged or if `--parallel > 1` is explicitly requested.
 
-AMD (`hip`), Mac (`metal`), Intel (`sycl`), and pre-Turing NVIDIA (`sm_70` V100) are not offered Qwen4 DFlash2 in the
-UI and fall back cleanly to MTP if a config requests it.
+On a V100, build for `sm_70` with CUDA 12 as in section 1. For the standalone program use
+`-DQ4LITE_CUDA_ARCH=70` with `engine/src/q4lite`. Both programs use tiled FP32 attention with
+the head-major FP32 ring and integer dot products for the packed matrices. The BF16 tensor-core
+path requires Ampere or newer. Older standalone builds may report `dflash2=1` and still reject Volta at load time.
+AMD (`hip`) and Mac (`metal`) still fall back to MTP for Qwen4.
 
 **Custom config-chosen packs.**  The server also takes a run config's own drafter (`strata_control/drafting.py`):
 `"drafting": "dflash2"` with either `"draft_model": "<path>"` or

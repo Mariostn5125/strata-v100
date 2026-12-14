@@ -43,6 +43,10 @@ constexpr int GGML_Q8_0 = 8;
 
 Dflash2Drafter::~Dflash2Drafter() {
     if (device_ < 0) return;
+    if (timing_ && rounds > 0) {
+        std::fprintf(stderr, "strata dflash2 timing: %lld rounds, %.4f GPU ms/round, %.4f wall ms/round\n",
+                     (long long) rounds, ms_gpu / (double) rounds, ms_draft / (double) rounds);
+    }
     prof_report();
     prof_free();
     const OnDevice on_device(device_);

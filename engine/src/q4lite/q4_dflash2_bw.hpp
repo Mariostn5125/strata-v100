@@ -38,7 +38,7 @@ public:
     Q4Dflash2(const Q4Dflash2&) = delete;
     Q4Dflash2& operator=(const Q4Dflash2&) = delete;
 
-    // Load DF2P v1 .pack onto `device` (NVIDIA sm_75+ Turing or newer; STRATA_BW_Q4_DF2=0 disables).
+    // Load DF2P v1 .pack onto `device` (NVIDIA sm_70+ Volta or newer; STRATA_BW_Q4_DF2=0 disables).
     bool load(const std::string& pack_path, int device, std::string& err);
 
     // Override tap style after load ("block-input" or "output"; Qwen4 DFlash2 packs default to block-input).
@@ -134,6 +134,7 @@ private:
     bool cb_q4_ = false;
     bool tap_block_input_ = true;
     bool causal_attn_ = false;
+    bool volta_ = false;
     bool chain_on_ = false;
     bool use_vhead_bp_ = false;
 
