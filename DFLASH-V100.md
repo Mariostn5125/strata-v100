@@ -593,3 +593,32 @@ rates were 0.9–1.5% higher on these individual runs.
 | Reasoning | 256/256 | 246.3 | 248.5 |
 | SQL | 256/256 | 131.7 | 133.4 |
 | Science | 256/256 | 151.2 | 153.5 |
+
+### Mixed and uniform DFlash2 throughput on the V100 host
+
+Each row used a fresh server on localhost port 8098 and `bench.py`.
+Both packs used 32,768 context, INT8 KV, 8,192 prefill, mmap experts, RAM PLE,
+no prefill borrowing, the same neutral profile and the Q4_0-selq4 draft with
+the 40,525-token English head, width 8 and confidence 0.35. After warmup, each
+decode cell gives the mean tok/s of two unseeded requests at temperature 0.6
+and pooled draft acceptance after subtracting suffix lookup. The train problem
+is the benchmark's think case with thinking disabled. The two prefill columns
+give prompt tok/s for 3,274 and 13,324 tokens, respectively. Raw timings are in
+`./work.jsonl`. Configs and logs are in
+`./cfg/mixed/`. Labels ending in `rep` use the final binary.
+
+| Run | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| dfuniform | 193.1 · 714/1160 (61.6%) | 134.8 · 422/838 (50.4%) | 224.5 · 778/1105 (70.4%) | 2,955 | 3,001 |
+| dfmixed | 178.1 · 700/1196 (58.5%) | 126.6 · 409/842 (48.6%) | 228.1 · 798/1067 (74.8%) | 2,851 | 2,990 |
+| dfuniformrep | 192.6 · 711/1083 (65.7%) | 131.4 · 438/872 (50.2%) | 219.8 · 781/1054 (74.1%) | 2,920 | 3,062 |
+| dfmixedrep | 183.5 · 712/1196 (59.5%) | 132.1 · 433/839 (51.6%) | 219.1 · 782/1111 (70.4%) | 2,844 | 2,985 |
+
+Comparing the final binary on the two packs gives **−4.7% code, +0.5% story,
+−0.3% think** and −2.6% / −2.5% prefill. The mean over the six decode requests
+fell 1.7%. All six requests in each run generated 512 tokens. Different sampled
+completions and draft acceptance affect the timing. Two repetitions provide
+little evidence for a sub-percent change. The no-loss target remains unproven,
+particularly on code. VRAM after the benchmark rose from 24,342 to 25,926 MiB.
+Both packs kept all 10,240 experts resident. The final mixed run reported 0.4 MB
+of OS reads during the six decode requests, versus 0.5 MB for uniform.
