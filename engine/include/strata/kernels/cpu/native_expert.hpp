@@ -70,6 +70,10 @@ struct NativeFmt {
     int layer = -1;                     ///< the layer this format belongs to (set by expert_layout_load; STRATA_ACT_DUMP only)
     const float* gu_signs = nullptr;    ///< n_embd signs for x (nullptr: identity)
     const float* d_signs = nullptr;     ///< n_ff signs for h (nullptr: identity)
+    // Only v7 mixed layers override the common gate/up format.
+    int up_type = -1, up_act = -1;
+    size_t up_row = 0, up_act_off = 0;
+    bool mixed() const { return up_type >= 0; }
 };
 constexpr int kNvfp4Type = 40;
 constexpr size_t kNvfp4Tail = 16;

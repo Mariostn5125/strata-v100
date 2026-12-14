@@ -478,3 +478,23 @@ roleplay preset. Raising confidence to 0.50 improved the fraction accepted, but 
 0.20 required 612 extra proposals for 54 extra accepted tokens and also slowed down.
 These are matched branches of one English scene at each length. Other writing styles
 may differ. The production files and the existing short-context winner are unchanged.
+
+## Original v1.4 mixed gate and up on Volta
+
+Branch `mixed-gateup` starts at `dde17083c` with DFlash2. The original first GGUF
+has ten Q4_K gate / Q6_K up layers (0–9) and one Q6_K gate / Q8_0 up layer (39).
+The down projections in 0–3, 7, 31 and 35 are Q6_K and in 39 Q8_0. All other
+routed weights are Q4_K. The earlier uniform build replaced 20 tensors.
+
+`qwen4_split_gguf.py` produced `$MODELS/unbound14-mixed-pack/trunk40.gguf` from
+the original first shard. The 1,021 tensors include the 40-block trunk after 320
+dense splits. `iq_pack.py --compat-bf16` created `pack-trunk40` without a second
+expert copy. The standard loader still rounds 242 dense tensors for compatibility.
+The PLE table stays in the original shared second shard. No routed weight requires
+conversion. All routed experts together occupy 19,633,537,024 bytes.
+
+The v7 index adds an explicit up type between gate and down. Earlier packs retain
+their existing format. The reader validates all three roles and tracks the real up
+span in both mmap and assembled blobs. The CPU fallback uses separate row dots,
+sharing the input quantization when possible. The final block needs both Q8_K
+and Q8_0 activations. The CPU library builds with two idle-priority jobs.

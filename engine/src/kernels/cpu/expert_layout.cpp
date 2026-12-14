@@ -537,6 +537,18 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
                 static const char tag[] = "# strata native experts v";
                 if (line.compare(0, sizeof tag - 1, tag) == 0) {
                     L.version = std::atoi(line.c_str() + sizeof tag - 1);
+#if !defined(STRATA_MIXED_GATE_UP)
+                    if (L.version == 7) {
+                        err = "native_experts.txt v7 requires CUDA with Q6_K expert kernels";
+                        return false;
+                    }
+#endif
+#if !defined(STRATA_HAVE_Q4S)
+                    if (L.version == 6) {
+                        err = "native_experts.txt v6 requires a Q4S build";
+                        return false;
+                    }
+#endif
                     if (L.version > kExpertLayoutVersion) {
                         err = "native_experts.txt is v" + std::to_string(L.version) + "; this engine reads up to v" +
                               std::to_string(kExpertLayoutVersion) + " (the pack was written by a newer tools/"
@@ -554,7 +566,7 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
         }
 #if defined(STRATA_HAVE_Q4S)
         if (line.size() >= 3 && line[0] == 's' && line[1] == 'k' && (line[2] == ' ' || line[2] == '\t')) {
-            if (L.version < 6) {
+            if (L.version != 6) {
                 err = "native_experts.txt: 'sk' per-expert lines require v6 header";
                 return false;
             }
@@ -610,14 +622,38 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
         }
 #endif
         std::istringstream ss(line);
-        long long l = -1, gt = -1, dt = -1;
+        long long l = -1, gt = -1, ut = -1, dt = -1;
         unsigned long long off = 0, blob = 0, go = 0, uo = 0, dox = 0;
-        if (!(ss >> l >> gt >> dt >> off >> blob) || l < 0 || l >= n_layers) {
+        if (!(ss >> l >> gt) || (L.version == 7 && !(ss >> ut)) ||
+            !(ss >> dt >> off >> blob) || l < 0 || l >= n_layers) {
             err = "native_experts.txt: a malformed line: " + line;
             return false;
         }
         NativeFmt f;
         if (!native_fmt((int) gt, (int) dt, H, FF, f, err)) return false;
+        if (L.version == 7 && gt != ut) {
+            if (H != 2048 || FF != 512 ||
+                !((gt == 12 && ut == 14 && (dt == 12 || dt == 14)) ||
+                  (gt == 14 && ut == 8 && dt == 8))) {
+                err = "unsupported mixed gate/up geometry or types at layer " + std::to_string(l);
+                return false;
+            }
+            NativeFmt up;
+            if (!native_fmt((int) ut, (int) dt, H, FF, up, err)) return false;
+            f.up_type = up.gu_type;
+            f.up_row = up.gu_row;
+            f.down_off = f.up_off + up.up_off;
+            f.bytes = f.down_off + f.d_row * (size_t) H;
+            f.up_act = up.gu_act;
+            if (f.gu_act != f.up_act) {
+                f.up_act_off = f.act_bytes;
+                f.act_bytes += up.act_bytes;
+                if (f.act_bytes > kNativeActBytes) {
+                    err = "mixed gate/up activations exceed the CPU pool buffer";
+                    return false;
+                }
+            }
+        }
         if (f.bytes != blob) {
             err = "native_experts.txt: layer " + std::to_string(l) + " blob is " + std::to_string(blob) +
                   " B but its formats make " + std::to_string(f.bytes);
@@ -661,7 +697,7 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
         if (blob > L.max_blob) L.max_blob = blob;
     }
 #if defined(STRATA_HAVE_Q4S)
-    if (L.version >= 6 && !L.sk) {   // v6 is the Q4S (sk) layout; any other v6 file is refused as a build without it refuses v6
+    if (L.version == 6 && !L.sk) {   // v6 is the Q4S (sk) layout; any other v6 file is refused as a build without it refuses v6
         err = "native_experts.txt is v6 without any Q4S (sk) line; this engine reads up to v5 for such packs (the pack was written by a newer "
               "tools/iq_pack.py: update the engine, or repack with this one)";
         return false;
@@ -706,7 +742,7 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
     {
         std::ifstream probe(pack_dir + "/hadamard.txt");
         const bool have = (bool) probe;
-        if (!L.sk && L.version >= 5 && !have) {
+        if (!L.sk && L.version == 5 && !have) {
 #else
     uint64_t at = 0;
     for (int64_t l = 0; l < n_layers; ++l) {
@@ -722,12 +758,12 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
     {
         std::ifstream probe(pack_dir + "/hadamard.txt");
         const bool have = (bool) probe;
-        if (L.version >= 5 && !have) {
+        if (L.version == 5 && !have) {
 #endif
             err = "native_experts.txt v5 declares Hadamard-folded experts, but " + pack_dir + "/hadamard.txt is missing";
             return false;
         }
-        if (have && L.version < 5) {
+        if (have && L.version != 5) {
             err = pack_dir + "/hadamard.txt exists but native_experts.txt is v" + std::to_string(L.version) +
                   ": the pack is inconsistent (repack with tools/iq_pack.py)";
             return false;

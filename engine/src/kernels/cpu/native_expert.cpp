@@ -588,6 +588,8 @@ void act_dump_record(int layer, int kind, const float* v, int64_t n) {
 }  // namespace
 
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
+    // Q6_K uses Q8_K activations, Q8_0 uses Q8_0. Quantize each once.
+    if (f.up_act_off) traits(f.up_act).from_float(x, (uint8_t*) dst + f.up_act_off, f.n_embd);
 #if defined(STRATA_HAVE_Q4S)
     if (f.gu_type == strata::core::kNativeTypeQ4s) {
         if (act_dump().on) act_dump_record(f.layer, 0, x, f.n_embd);
@@ -667,6 +669,19 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
         return;
     }
 #endif
+    if (f.mixed()) {
+        const Tr gate = traits(f.gu_type), up = traits(f.up_type);
+        for (int r = r0; r < r1; ++r) {
+            for (int t = 0; t < nt; ++t) {
+                float g = 0.f, u = 0.f;
+                gate.dot((int) f.n_embd, &g, blob + r * f.gu_row, act[t]);
+                up.dot((int) f.n_embd, &u, blob + f.up_off + r * f.up_row,
+                       (const uint8_t*) act[t] + f.up_act_off);
+                ff[t][r] = (g / (1.f + std::exp(-g))) * u;
+            }
+        }
+        return;
+    }
     // the multi-token kernels decode the weights once for all tokens: 2.0-2.4x ggml-cpu at three tokens, no faster
     // at one (all are bound by the codebook lookups, ~5 GB/s per core), measured by native_expert_parity.  AVX-512
     // first, then the AVX-2 one (Zen 2/3, Intel 12th-14th gen).  STRATA_NO_IQ512 drops an AVX-512 CPU to the

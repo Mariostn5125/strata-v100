@@ -577,7 +577,8 @@ def analyse_quants(tensors: list[tuple[str, list[int], int]], g: Geometry | None
                 gt, ut, dt = d.get("gate"), d.get("up"), d.get("down")
                 if None in (gt, ut, dt):
                     continue
-                if gt != ut:
+                if gt != ut and not (be == "cuda" and (g.n_embd, g.n_ff) == (2048, 512)
+                                     and (gt, ut, dt) in ((12, 14, 12), (12, 14, 14), (14, 8, 8))):
                     bad.append({"tensor": "blk.%d.ffn_gate_exps / ffn_up_exps" % l, "type": type_name(gt) + "/" + type_name(ut),
                                 "role": "routed", "why": "gate and up differ in type"})
                 elif not expert_pair_ok(be, gt, dt, g.n_embd, g.n_ff):
