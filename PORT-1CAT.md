@@ -59,12 +59,12 @@ Independent trials prepared for the next build, all disabled for the baseline.
 
 | Trial | Change | Evaluation |
 |---|---|---|
-| Q | Q8_0 plane loads, unrolled K and a separate warp reducing each column | Pending |
-| G | Adapt Strata's 8-column warp GDN to the 8-row build, streaming commit stores without q loads | Pending |
-| R | Eight warps per token, 16–32 per window, local top eight then a 64-way merge using original FP32 logits | Pending |
-| W13 | Compute gate/up pairs together and keep SiLU and Q8_1 in the block | Pending |
-| W2 | Four 32-row tiles with coalesced stores to each entry's exclusive output | Pending |
-| P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Pending |
+| Q | Q8_0 plane loads, unrolled K and a separate warp reducing each column | Reject |
+| G | Adapt Strata's 8-column warp GDN to the 8-row build, streaming commit stores without q loads | Reject |
+| R | Eight warps per token, 16–32 per window, local top eight then a 64-way merge using original FP32 logits | Reject |
+| W13 | Compute gate/up pairs together and keep SiLU and Q8_1 in the block | Reject |
+| W2 | Four 32-row tiles with coalesced stores to each entry's exclusive output | Below noise |
+| P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Retest clean build |
 
 ## Build checkpoints
 
@@ -129,21 +129,27 @@ bulk pass. For the grouped kernels, 40 × 4,192 × 8 expert entries divided
 by 48 bounds the tile count below, and 35,757 launched x blocks bound it
 above. Attention counts only Q and output because sparse selected KV
 lengths aren't in the trace. GDN counts h, gate, beta and output.
-GEMM calls have different problem sizes and padding. No byte count was
-inferred from their grid size alone.
+The 09:52 UTC repeat dims on base.bin logged cuBLAS arguments. gemm.py
+removed two warmups and 40 scalar-output GEMVs and matched the remaining
+940 GemmEx calls in correlation order. Kernel names and grids agree
+between pro and dims for all 940. Use pro times and count the two FP16
+inputs once plus the FP32 output once (2mk + 2kn + 4mn bytes). Omit
+padding, split-K workspace and repeat reads from the useful bandwidth.
 
 | Prompt family | µs/input ID | GB/s | % of 900 |
 |---|---:|---:|---:|
 | i8_kernel Q4_K gate/up |89.1|88–113|9.8–12.5|
 | i8_kernel Q4_K down |43.1|91–117|10.1–13.0|
 | prompt_attn_v70 |36.4|≥9|≥1|
-| CUTLASS Kernel2 |25.7|—|—|
+| CUTLASS Kernel2 |25.7|165.3|18.4|
 | gdn_rec_cols_pipe |25.5|≥58|≥6.4|
-| volta_s884gemm_fp16_256x128 |14.6|—|—|
+| volta_s884gemm_fp16_256x128 |14.6|166.3|18.5|
 | gr_write_norm_rs, R read/write and 16-bit image |13.3|≥478|≥53|
 | bf16_to_f16 |11.9|~566|63|
 | block_scores_thread, Q index only (4,192 × 10 × 4 × 128 FP32) |10.9|≥1.87|≥0.20|
 | gr_mix_r, R and gate reads |9.0|≥590|≥65.6|
+| volta_s884gemm_fp16_128x128 |7.6|416.2|46.2|
+| volta_s884gemm_fp16_64x64 |5.9|169.8|18.9|
 
 Both vocabulary paths already exceed 90% by useful weights. The fast config
 disables TSUM to enable q8_v70. This also dispatches the basic HC kernels.
