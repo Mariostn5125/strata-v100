@@ -197,21 +197,36 @@ __global__ void copy_rows_kernel(const float* __restrict__ in, float* __restrict
     out[slot_mod > 0 ? ((size_t) (c / HD) * slot_mod + slot) * HD + c % HD : (size_t) slot * cols + c] = in[i];
 }
 
-// ---- attention.  grid (query_heads / 4, kDf2MaxChunks), 128 threads.  The 32 queries (4 heads x 8 rows) of a query group share each key tile;
-// S = Q K^T in 4 x 4 register tiles (64 threads), the online softmax per query, O += P V in 4 x 8 register tiles (128 threads).
+// A group of 4 heads x 8 rows shares K/V. On Volta split its queries over two
+// CTAs (grid.z) and have all four warps compute scores. The 128-key chunks,
+// FP32 accumulation order, sliding mask and merge layout are unchanged.
 constexpr int AS = 132;   // smem row stride of the Q / K / V tiles (float4 aligned, conflict-free for the 4 x 4 tiles)
 constexpr int PS = 36;    // stride of the transposed probabilities P[key][query]
+template <bool Volta>
 __global__ void __launch_bounds__(128) attn_part_kernel(const float* __restrict__ q, const float* __restrict__ kring, const float* __restrict__ vring,
                                                        const float* __restrict__ kblk, const float* __restrict__ vblk,
                                                        const int32_t* __restrict__ anchor_pos, int ring_slots, int window, int kv_heads, int groups_per_kv, float* __restrict__ part, int variant,
                                                        const int64_t* __restrict__ tag, const int32_t* __restrict__ epoch_ptr, bool causal) {
-    __shared__ __align__(16) float Qs[32 * AS];
+    // Specialize the ring modulus and grouping only for the shape checked at launch.
+    constexpr int Rows = Volta ? 2 : 4;
+    if constexpr (Volta) {
+        ring_slots = 2064;
+        kv_heads = 2;
+        groups_per_kv = 2;
+        causal = true;
+        variant = 0;
+    }
+    constexpr int Queries = Rows * 8;
+    constexpr int Keys = Volta ? 2 : 4;
+    constexpr int Threads = 8 * (32 / Keys);
+    __shared__ __align__(16) float Qs[Queries * AS];
     __shared__ __align__(16) float Ks[32 * AS];   // the K tile, then the V tile
     __shared__ __align__(16) float Ps[32 * PS];
-    __shared__ float Sc[32 * 33];
-    __shared__ float m_s[32], l_s[32], corr_s[32];
+    __shared__ float Sc[Queries * 33];
+    __shared__ float m_s[Queries], l_s[Queries], corr_s[Queries];
     __shared__ unsigned char kvalid[32];   // key t of the tile holds the context row it should (ring tags, serve: a ring left by another conversation)
     const int qgroup = blockIdx.x, chunk = blockIdx.y, tid = threadIdx.x;
+    const int first = Volta ? blockIdx.z * Queries : 0;
     const int kvh = qgroup / groups_per_kv;
     const int s = *anchor_pos;
     const int lo = s - (window - 1) > 0 ? s - (window - 1) : 0;
@@ -219,23 +234,23 @@ __global__ void __launch_bounds__(128) attn_part_kernel(const float* __restrict_
     const int nkeys = nctx + kDf2Rows;
     const int k_begin = chunk * kDf2Chunk;
     const int64_t ep = tag != nullptr ? ((int64_t) *epoch_ptr << 32) : 0;
-    float* const pbase = part + (((size_t) chunk * gridDim.x + qgroup) * 32) * 130;
+    float* const pbase = part + (((size_t) chunk * gridDim.x + qgroup) * 32 + first) * 130;
     if (k_begin >= nkeys) return;
     const float scale = rsqrtf((float) HD);
-    for (int i = tid; i < 32 * HD / 4; i += 128) {   // Q: 32 queries x 128, float4
+    for (int i = tid; i < Queries * HD / 4; i += 128) {   // Q: 32 queries x 128, float4
         const int a = i / (HD / 4), d4 = i % (HD / 4);
-        const int row = a >> 2, g = a & 3;
+        const int row = (a + first) >> 2, g = a & 3;
         float4 v = *reinterpret_cast<const float4*>(q + ((size_t) row * (gridDim.x * 4) + qgroup * 4 + g) * HD + d4 * 4);
         v.x *= scale; v.y *= scale; v.z *= scale; v.w *= scale;
         *reinterpret_cast<float4*>(&Qs[a * AS + d4 * 4]) = v;
     }
-    if (tid < 32) { m_s[tid] = -INFINITY; l_s[tid] = 0.0f; }
-    float O[4][8];
+    if (tid < Queries) { m_s[tid] = -INFINITY; l_s[tid] = 0.0f; }
+    float O[Rows][8];
 #pragma unroll
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < Rows; ++i)
 #pragma unroll
         for (int j = 0; j < 8; ++j) O[i][j] = 0.0f;
-    const int qg_pv = tid >> 4, dg_pv = tid & 15;   // PV: queries qg*4 .. +3, dims dg*8 .. +7
+    const int qg_pv = tid >> 4, dg_pv = tid & 15;   // PV: Rows queries x 8 dimensions per thread
     const int k_end = min(k_begin + kDf2Chunk, nkeys);
     // a tile is 32 keys x 128 dims = 1024 float4: eight per thread, loaded into registers ahead of their use
     auto fetch = [&](int k0, float4 (&reg)[8], const float* ring, const float* blk) {
@@ -266,31 +281,31 @@ __global__ void __launch_bounds__(128) attn_part_kernel(const float* __restrict_
         }
         fetch(k0, vreg, vring, vblk);   // this tile's V, hidden behind the S stage and the softmax
         __syncthreads();
-        if (tid < 64) {   // S tile: 4 queries x 4 keys per thread
-            const int qg = tid >> 3, kg = tid & 7;
-            float acc[4][4];
+        if (tid < Threads) {   // S: Rows queries x Keys keys per thread
+            const int qg = tid / (32 / Keys), kg = tid % (32 / Keys);
+            float acc[Rows][Keys];
 #pragma unroll
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < Rows; ++i)
 #pragma unroll
-                for (int j = 0; j < 4; ++j) acc[i][j] = 0.0f;
+                for (int j = 0; j < Keys; ++j) acc[i][j] = 0.0f;
 #pragma unroll 4
             for (int d = 0; d < ((variant & 1) ? 0 : HD); d += 4) {
-                float4 qv[4], kv[4];
+                float4 qv[Rows], kv[Keys];
 #pragma unroll
-                for (int i = 0; i < 4; ++i) qv[i] = *reinterpret_cast<const float4*>(&Qs[(qg * 4 + i) * AS + d]);
+                for (int i = 0; i < Rows; ++i) qv[i] = *reinterpret_cast<const float4*>(&Qs[(qg * Rows + i) * AS + d]);
 #pragma unroll
-                for (int j = 0; j < 4; ++j) kv[j] = *reinterpret_cast<const float4*>(&Ks[(kg * 4 + j) * AS + d]);
+                for (int j = 0; j < Keys; ++j) kv[j] = *reinterpret_cast<const float4*>(&Ks[(kg * Keys + j) * AS + d]);
 #pragma unroll
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < Rows; ++i)
 #pragma unroll
-                    for (int j = 0; j < 4; ++j)
+                    for (int j = 0; j < Keys; ++j)
                         acc[i][j] += qv[i].x * kv[j].x + qv[i].y * kv[j].y + qv[i].z * kv[j].z + qv[i].w * kv[j].w;
             }
 #pragma unroll
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < Rows; ++i)
 #pragma unroll
-                for (int j = 0; j < 4; ++j) {
-                    const int qi = qg * 4 + i, t = kg * 4 + j, k = k0 + t, row = qi >> 2;
+                for (int j = 0; j < Keys; ++j) {
+                    const int qi = qg * Rows + i, t = kg * Keys + j, k = k0 + t, row = (qi + first) >> 2;
                     bool ok = k < nkeys;
                     if (ok && k < nctx) ok = (lo + k) > (s + row - window) && kvalid[t];   // s + row - j < window, and the slot holds that row
                     else if (ok) ok = df2_block_key_visible(causal, row, k - nctx);
@@ -298,7 +313,7 @@ __global__ void __launch_bounds__(128) attn_part_kernel(const float* __restrict_
                 }
         }
         __syncthreads();
-        {   // online softmax: query = tid / 4, 8 keys each, 4 lanes per query
+        if (tid < Queries * 4) {   // online softmax: query = tid / 4, 8 keys each, 4 lanes per query
             const int qi = tid >> 2, sub = tid & 3;
             float v[8], tmax = -INFINITY;
 #pragma unroll
@@ -324,31 +339,39 @@ __global__ void __launch_bounds__(128) attn_part_kernel(const float* __restrict_
         if (k0 + 32 < k_end) fetch(k0 + 32, kreg, kring, kblk);   // the next tile's K, hidden behind the PV stage
         __syncthreads();
         {
-            const float4 c4 = *reinterpret_cast<const float4*>(&corr_s[qg_pv * 4]);
-            const float cr[4] = {c4.x, c4.y, c4.z, c4.w};
+            auto load_rows = [](const float* p, float (&v)[Rows]) {
+                if constexpr (Volta) {
+                    v[0] = p[0]; v[1] = p[1];
+                } else {
+                    const float4 vec = *reinterpret_cast<const float4*>(p);
+                    v[0] = vec.x; v[1] = vec.y; v[2] = vec.z; v[3] = vec.w;
+                }
+            };
+            float cr[Rows];
+            load_rows(&corr_s[qg_pv * Rows], cr);
 #pragma unroll
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < Rows; ++i)
 #pragma unroll
                 for (int j = 0; j < 8; ++j) O[i][j] *= cr[i];
 #pragma unroll 4
             for (int t = 0; t < ((variant & 2) ? 0 : 32); ++t) {
-                const float4 p4 = *reinterpret_cast<const float4*>(&Ps[t * PS + qg_pv * 4]);
+                float pv[Rows];
+                load_rows(&Ps[t * PS + qg_pv * Rows], pv);
                 const float4 va = *reinterpret_cast<const float4*>(&Ks[t * AS + dg_pv * 8]);
                 const float4 vb = *reinterpret_cast<const float4*>(&Ks[t * AS + dg_pv * 8 + 4]);
-                const float pv[4] = {p4.x, p4.y, p4.z, p4.w};
                 const float vv[8] = {va.x, va.y, va.z, va.w, vb.x, vb.y, vb.z, vb.w};
 #pragma unroll
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < Rows; ++i)
 #pragma unroll
                     for (int j = 0; j < 8; ++j) O[i][j] = fmaf(pv[i], vv[j], O[i][j]);
             }
         }
     }
     __syncthreads();
-    if (tid < 32) { pbase[tid * 130] = m_s[tid]; pbase[tid * 130 + 1] = l_s[tid]; }
+    if (tid < Queries) { pbase[tid * 130] = m_s[tid]; pbase[tid * 130 + 1] = l_s[tid]; }
 #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        float* o = pbase + (size_t) (qg_pv * 4 + i) * 130 + 2 + dg_pv * 8;
+    for (int i = 0; i < Rows; ++i) {
+        float* o = pbase + (size_t) (qg_pv * Rows + i) * 130 + 2 + dg_pv * 8;
         *reinterpret_cast<float2*>(o) = make_float2(O[i][0], O[i][1]);
         *reinterpret_cast<float2*>(o + 2) = make_float2(O[i][2], O[i][3]);
         *reinterpret_cast<float2*>(o + 4) = make_float2(O[i][4], O[i][5]);
@@ -2096,10 +2119,14 @@ void df2_attention(const float* q, const float* kring, const float* vring, const
         launch_pdl(attn_merge_kernel<true>, dim3(groups * 32), dim3(HD), 0, st, part, anchor_pos, window, static_cast<int8_t*>(xq), xd);
         check("attn_merge");
         return;
+    } else if (q_heads == 16 && kv_heads == 2 && ring_slots == 2064 && causal && g_attn_variant == 0 &&
+               df2_current_dev(dev) && df2_tune_sm70(dev)) {
+        attn_part_kernel<true><<<dim3(groups, kDf2MaxChunks, 2), 128, 0, st>>>(q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
+        check("attn_part_sm70");
     } else
 #endif
     {
-        attn_part_kernel<<<grid, 128, 0, st>>>(q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
+        attn_part_kernel<false><<<grid, 128, 0, st>>>(q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
         check("attn_part");
     }
     launch_pdl(attn_merge_kernel<false>, dim3(groups * 32), dim3(HD), 0, st, part, anchor_pos, window, static_cast<int8_t*>(xq), xd);

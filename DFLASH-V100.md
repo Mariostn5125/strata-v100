@@ -122,6 +122,33 @@ Both also matched the undrafted 1,280 target tokens. The measured GPU time for t
 fell from 1.5121 ms/round to 1.2579 and 1.2345 respectively. At 2,047 context keys the
 8-query kernel took 87.2 µs versus 66.1 µs before tuning and 55.0 µs for 16 queries.
 
+### Integrated attention and GEMM
+
+Keep 128 threads and 16 queries per block on sm_70 for causal 16:2 GQA with 2,064 ring slots.
+The fixed ring modulus and grouping allow constant folding. Each query keeps the same arithmetic
+and order. At all nine lengths the quantized output and FP32 scale bytes matched the original
+kernel. The larger 256-thread block cost extra time at short lengths. Increasing the unroll factor
+from four to eight or 32 saved less than 1 µs in the best cases.
+
+| Context keys | Original µs | Volta µs |
+| ---: | ---: | ---: |
+| 0 | 23.3 | 15.6 |
+| 47 | 39.6 | 23.1 |
+| 128 | 62.5 | 34.3 |
+| 255 | 61.3 | 33.5 |
+| 503 | 61.2 | 46.0 |
+| 512 | 61.5 | 46.1 |
+| 768 | 62.1 | 46.6 |
+| 1,024 | 62.2 | 46.7 |
+| 2,047 with wrap | 65.2 | 49.7 |
+
+The integrated kernels took 1.2244 GPU ms/round (1.2469 wall) at width 8, about 19% below
+the original drafter. All 584 greedy proposal lists and logged confidence values again matched
+the original, as did all 1,280 target tokens versus plain. The CPU-reference GEMM tests passed
+240/240. The synthetic DFlash2 CUDA graph tests passed for 16:2 and 32:8 heads with eight
+captures, eight replays and a rebuild each. The Qwen4 graph hash remained `87d0dd7e7f986e6f`.
+Both engine binaries linked with the optimized kernels.
+
 ## GPU validation
 
 ### df6c35 greedy comparison (pass)

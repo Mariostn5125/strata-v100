@@ -47,7 +47,14 @@ int main(int argc, char** argv) {
     cudaEventCreate(&a);
     cudaEventCreate(&b);
     std::vector<unsigned char> ref_q, ref_d;
-    for (int v : {0, 1, 2, 3}) {
+    std::vector<int> variants{0, 1, 2, 3};
+#ifndef STRATA_USE_HIP
+    cudaDeviceProp prop{};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || cudaGetDeviceProperties(&prop, dev) != cudaSuccess) return 1;
+    if (q4lite && prop.major == 7 && prop.minor == 0) variants.push_back(4);
+#endif
+    for (int v : variants) {
         df2_attention_variant(v);
         df2_attention(q, kr, vr, kb, vb, pos, ring, 2048, heads, kv_heads, part, out, xdb, nullptr, nullptr, nullptr, q4lite);
         if (cudaDeviceSynchronize() != cudaSuccess) return 1;
@@ -69,6 +76,7 @@ int main(int argc, char** argv) {
         const double kv_bytes = 2.0 * (ctx + 8) * kv_width * 4;
         std::printf("variant %d: %.1f us per call, K/V %.1f GB/s   (checksum %.6f) %s\n", v, 1000.0 * ms / iters, kv_bytes * iters / (ms / 1000.0) / 1e9, sum,
                     v == 0 ? "reference" : (v >= 1 && v <= 3) ? "(part skipped)" : same ? "bitwise = variant 0" : "DIFFERS");
+        if (!same) return 1;
     }
     return 0;
 }
