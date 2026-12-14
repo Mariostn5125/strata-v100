@@ -212,3 +212,10 @@ experiment in d27f60f7d.
 prefill and −0.06% fixed-output throughput. All 1,536 IDs matched.
 Reject the standalone 16/24/32-warp route. The next trace includes R and G
 for diagnosis along with HC, W2, P and the pipelined prompt recurrence.
+
+08:01 UTC. The reduced candidate at 0f744f673 compiles as combo.bin
+(77cff54e8ec18947a655beed02689dae04709f0d3a656c15447fc2934fd4181a).
+Removed Q, G, R and W13 from the source. The scheduled experiment uses
+HC + W2 for decode and P for prefill. The older binaries remain available
+to reproduce the individual trials. The grant remains open. Queued behind
+the shared lock for the prompt recurrence and second profile since 07:44.
