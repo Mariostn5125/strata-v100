@@ -581,3 +581,15 @@ The five prompts in `terminal/tools/dflash2_greedy.py` each generated 256 tokens
 After excluding suffix lookup, the drafter accepted 133/232 on code, 109/209 on
 story, 200/258 on reasoning, 110/212 on SQL and 130/219 on science. These counts
 are for greedy generation. The throughput test uses sampled text.
+
+The fused build also matched 1,280/1,280 tokens and every accepted/offered count.
+The two runs used the same outputs and the same draft schedule. The fused decode
+rates were 0.9–1.5% higher on these individual runs.
+
+| Greedy prompt | Matched IDs in each build | Separate tok/s | Fused tok/s |
+|---|---:|---:|---:|
+| Code | 256/256 | 156.0 | 158.2 |
+| Story | 256/256 | 133.2 | 135.1 |
+| Reasoning | 256/256 | 246.3 | 248.5 |
+| SQL | 256/256 | 131.7 | 133.4 |
+| Science | 256/256 | 151.2 | 153.5 |
