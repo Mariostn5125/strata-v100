@@ -526,3 +526,20 @@ For a separate stress case, callback.py adds a 458-message railway chat
 call and a choral response with five recurring names. Report this case
 separately so it cannot hide a regression on freer dialogue. The E runs
 use the same standard six requests, the three chats and call, in order.
+
+### D · First live results, 10:14 UTC
+
+Both the release reference and roll1 used three complete bench.py passes
+and two RP passes. All 3,072 output IDs per arm matched the original
+references (six standard requests and three long requests twice).
+
+| Mode | Story | Code | Think | tide | inn | watch | RP mean | Greedy six |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ref3 |128.30|177.57|180.08|128.25|119.15|115.30|120.66|144.68|
+| roll1 |128.98|181.30|189.00|127.65|121.50|115.65|121.40|143.70|
+
+At depths 1 through 5 the sampled requests used 1069, 1059, 821, 566,
+135 MTP chains. On watch it cut proposals from 285 to 227, but verifier
+rounds rose from 143 to 158 on the first pass. Story +0.53%, code +2.10%,
+think +4.95%, RP +0.61%. Recheck high acceptance with independent passes
+and temperature-zero IDs on the train prompt.
