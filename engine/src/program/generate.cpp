@@ -92,6 +92,7 @@
 #include "strata/platform/aux_cpus.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/cpu/hadamard.hpp"
+#include "strata/kernels/ple_hot.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/s2_expert_grouped.hpp"
@@ -6760,6 +6761,9 @@ int main(int argc, char** argv) {
         return true;
     };
     strata::kernels::PleTable ple_table;
+#ifdef STRATA_PLE_HOT_TRIAL
+    strata::kernels::hot::Owner hot_ple;
+#endif
     bool ple_lock_by_policy = false;   // the table was locked in RAM by the residency policy (not by --ple-io ram): #4518 may give the lock back
     std::vector<float> ple_emb_host((size_t) strata::kernels::NG_N_EMBD);
     float* ple_emb_dev = nullptr;
@@ -7005,6 +7009,23 @@ int main(int argc, char** argv) {
         }
         if (o.ple_delay_us > 0) ple_table.set_injected_delay_us(o.ple_delay_us);
         ss.ple.table = &ple_table;
+#ifdef STRATA_PLE_HOT_TRIAL
+        if (const char* budget = std::getenv("STRATA_PLE_HOT_MIB")) {
+            int dev = -1;
+            cudaDeviceProp prop{};
+            if (o.batch > 1 || !o.layer_split.empty() || !o.serve || o.ple_io != "mmap" ||
+                cudaGetDevice(&dev) != cudaSuccess || cudaGetDeviceProperties(&prop, dev) != cudaSuccess ||
+                prop.major != 7 || prop.minor != 0) {
+                std::fprintf(stderr, "PLE VRAM needs one sm_70 device, a solo server and explicit mmap\n");
+                return 1;
+            }
+            if (!hot_ple.rows.init(ple_table, std::getenv("STRATA_PLE_HOT_PROFILE"), std::atoi(budget), err)) {
+                std::fprintf(stderr, "PLE VRAM: %s\n", err.c_str());
+                return 1;
+            }
+            strata::kernels::hot::active = &hot_ple.rows;
+        }
+#endif
         ss.ple.token = &ss.ple_token;
         ss.ple.prev = ss.ple_prev;
         // `ss.ple.hist` and the ready() check wait for `session_init`, which carves the history - the session is
@@ -26025,6 +26046,13 @@ int main(int argc, char** argv) {
                 std::snprintf(read_txt, sizeof(read_txt), "%lld of %lld", (long long) read_n, (long long) fresh);
             else
                 std::snprintf(read_txt, sizeof(read_txt), "%lld", (long long) fresh);
+#ifdef STRATA_PLE_HOT_TRIAL
+            if (const auto* c = strata::kernels::hot::active) {
+                for (int i = 0; i < 2; ++i)
+                    std::fprintf(stderr, "PLE hits %s: %llu/%llu\n", i ? "prompt" : "verify",
+                                 (unsigned long long)c->hits[i].load(), (unsigned long long)c->asks[i].load());
+            }
+#endif
             std::fprintf(stderr, "strata serve: prompt %lld tokens = %lld reused + %s read in %.0f ms (%.1f tok/s), "
                                  "%lld generated in %.0f ms (%.1f tok/s), drafts accepted %lld of %lld, %zu checkpoints%s\n",
                          (long long) n, (long long) resume, read_txt, prompt_ms,

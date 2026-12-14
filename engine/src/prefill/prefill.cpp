@@ -58,6 +58,7 @@
 #include "strata/kernels/cpu/kq_avx512.hpp"
 #include "strata/kernels/cpu/pool.hpp"
 #include "strata/kernels/native_qsa_indexer.hpp"
+#include "strata/kernels/ple_hot.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/ple.hpp"
 #include "strata/kernels/native_ple_postops.hpp"
@@ -2810,6 +2811,16 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     }
     pf_mark("init: routing tables (pinned, mapped)", tr_last);
     for (int b = 0; b < 2; ++b) {
+#ifdef STRATA_PLE_HOT_TRIAL
+        if (strata::kernels::hot::active && !m.ple_emb_host[b] && !force_pageable()) {
+            const size_t words = (size_t) T * (N + strata::kernels::PLE_N_HEADS);
+            if (cudaHostAlloc((void**) &m.ple_emb_host[b], words * 4, cudaHostAllocMapped) != cudaSuccess) {
+                cudaGetLastError();
+                m.ple_pageable[b].resize(T * N);
+                m.ple_emb_host[b] = m.ple_pageable[b].data();
+            }
+        }
+#endif
         if (!m.ple_emb_host[b] &&
             (force_pageable() || cudaHostAlloc((void**) &m.ple_emb_host[b], (size_t) T * N * 4, cudaHostAllocDefault) != cudaSuccess)) {
             cudaGetLastError();
@@ -4654,6 +4665,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             pv[0] = pv[1];
             pv[1] = tok;
         }
+#ifdef STRATA_PLE_HOT_TRIAL
+        if (strata::kernels::hot::active && m.ple_pageable[buf].empty())
+            return strata::kernels::hot::active->stage(m.ple_rows[buf].data(), T, m.ple_emb_host[buf], true, e);
+#endif
         // STRATA_PLE_COMPACT=1: the raw rows (1,440 bytes a token instead of 10,240 floats' bytes) into the same pinned
         // buffer; ple_land uploads them and dequantizes on the device
         if (ple_compact_on() && m.ple_pageable[buf].empty() && m.ple_raw_dev != nullptr &&
@@ -4889,6 +4904,21 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             // done, on whichever stream ran it, for the host-side reuse guard below.
             const bool ple_side = m.ple_compact[ple_buf] && m.ple_copy != nullptr;
             const cudaStream_t ple_up = ple_side ? m.ple_copy : m.cs;
+#ifdef STRATA_PLE_HOT_TRIAL
+            if (strata::kernels::hot::active && m.ple_pageable[ple_buf].empty()) {
+                void* packet = nullptr;
+                if (cudaHostGetDevicePointer(&packet, m.ple_emb_host[ple_buf], 0) != cudaSuccess) {
+                    err = "prefill: could not map PLE packet";
+                    return false;
+                }
+                strata::kernels::hot::land(strata::kernels::hot::active->device, (float*)packet, m.ple_emb,
+                                           T * strata::kernels::PLE_N_HEADS, m.cs);
+                if (cudaEventRecord(m.ple_copied[ple_buf], m.cs) != cudaSuccess) {
+                    err = "prefill: could not record PLE read";
+                    return false;
+                }
+            } else
+#endif
             if ((ple_side && cudaStreamWaitEvent(m.ple_copy, m.ple_raw_free, 0) != cudaSuccess) ||
                 (m.ple_compact[ple_buf]
                      ? cudaMemcpyAsync(m.ple_raw_dev, m.ple_emb_host[ple_buf], raw_bytes, cudaMemcpyHostToDevice, ple_up)

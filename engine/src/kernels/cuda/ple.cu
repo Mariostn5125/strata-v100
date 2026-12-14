@@ -412,4 +412,19 @@ void ple_iq4nl_dequant(const uint8_t* raw, int64_t rows, float* out, void* strea
     ple_iq4nl_dequant_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(raw, n, out);
 }
 
+namespace hot {
+// One warp per PLE head. Read the directory once, then move exactly 160
+// existing float values from either the resident table or mapped host staging.
+__global__ void fetch(const float* cache, const float* packet, float* out, int rows) {
+    const int row = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (row >= rows) return;
+    const int lane = threadIdx.x & 31;
+    const uint32_t entry = __shfl_sync(0xffffffffu, lane == 0 ? __float_as_uint(packet[row]) : 0u, 0);
+    const float* src = ((entry >> 31) ? cache : packet + rows) + (size_t)(entry & 0x7fffffffu) * PLE_HEAD_DIM;
+    for (int i = lane; i < PLE_HEAD_DIM; i += 32) out[(size_t)row * PLE_HEAD_DIM + i] = src[i];
+}
+void land(const float* cache, const float* packet, float* dst, int rows, void* stream) {
+    fetch<<<(rows + 3) / 4, 128, 0, (cudaStream_t) stream>>>(cache, packet, dst, rows);
+}
+}
 }  // namespace strata::kernels

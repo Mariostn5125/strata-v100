@@ -97,6 +97,7 @@ bool nv8211_batch_wide() {
 #include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/pdl.hpp"
+#include "strata/kernels/ple_hot.hpp"
 #include "strata/kernels/ple.hpp"
 #include "strata/kernels/kv_stream.hpp"
 #include "strata/kernels/qsa.hpp"
@@ -153,6 +154,13 @@ bool window_taps(void* w, const std::vector<int>& layers, const float** tap_dev,
 #endif
 
 namespace strata::core {
+static bool gather_verify_ple(strata::kernels::PleTable* t, const uint32_t* ids, size_t nt, float* out, std::string& err) {
+#ifdef STRATA_PLE_HOT_TRIAL
+    return strata::kernels::hot::gather(t, ids, nt, out, err);
+#else
+    return t->gather_batch(ids, nt, out, err);
+#endif
+}
 namespace {
 
 constexpr float EPS = 1e-6f;
@@ -1220,7 +1228,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
               mapped(2 * strata::spec::TreePlan::kMaxT * 4, (void**) &h_tree_parent_, (void**) &m_tree_parent_) &&
               mapped(strata::spec::TreePlan::kMaxT * 4, (void**) &h_tree_anc_, (void**) &m_tree_anc_) &&
               mapped(16 * 4, (void**) &h_tree_commit_, (void**) &m_tree_commit_) &&
+#ifdef STRATA_PLE_HOT_TRIAL
+              mapped(T * (N + (strata::kernels::hot::active ? strata::kernels::PLE_N_HEADS : 0)) * 4, (void**) &h_ple_,
+                     (void**) &m_ple_) &&
+#else
               mapped(T * N * 4, (void**) &h_ple_, (void**) &m_ple_) &&
+#endif
               mapped(T * 4 + 16, (void**) &h_out_, (void**) &m_out_) &&
               mapped((size_t) strata::kernels::kVerifyLongT * strata::kernels::kNonfiniteBlocks * 4, (void**) &h_nf_,
                      (void**) &m_nf_) &&
@@ -2121,7 +2134,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #endif
             if (grp == 0) {
                 if (ar_on()) wait_flag_ge(m_flag_, 1, cs);
-                copy_from_mapped(ple_, m_ple_, (int64_t) T * N, cs);
+#ifdef STRATA_PLE_HOT_TRIAL
+                if (hot::active) hot::land(hot::active->device, m_ple_, ple_, T * PLE_N_HEADS, cs);
+                else
+#endif
+                    copy_from_mapped(ple_, m_ple_, (int64_t) T * N, cs);
             }
             float* normalized = (float*) ((uint8_t*) ss.ple.scratch + ple_block_scratch_bytes());
             static const bool ple_batch_env = [] {
@@ -5103,7 +5120,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (!pre && ar_on() && !test_stall && (early_ple_flag_mode() == 1 || (early_ple_flag_mode() == 2 && !graph_launched))) {
         if (do_ple) {
             const Clock::time_point tp = Clock::now();
-            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
+            if (!gather_verify_ple(ss.ple.table, ple_rows, (size_t) T, h_ple_, err)) return false;
             std::atomic_thread_fence(std::memory_order_seq_cst);
             strata_store_fence();
             ms_host += ms_since(tp);
@@ -5112,7 +5129,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         flag_raised = true;
     } else if (!pre && peer_autonomous_ && do_ple) {
         const Clock::time_point tp = Clock::now();
-        if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
+        if (!gather_verify_ple(ss.ple.table, ple_rows, (size_t) T, h_ple_, err)) return false;
         std::atomic_thread_fence(std::memory_order_seq_cst);
         strata_store_fence();
         ms_host += ms_since(tp);
@@ -5249,7 +5266,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             // up before the launch (early_ple_flag_mode)
         } else if (do_ple) {
             const Clock::time_point tp = Clock::now();
-            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
+            if (!gather_verify_ple(ss.ple.table, ple_rows, (size_t) T, h_ple_, err)) return false;
             std::atomic_thread_fence(std::memory_order_seq_cst);
             strata_store_fence();
             *flag = 1;
@@ -5386,7 +5403,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // MtpDrafter::draft and Layer 0's attention + router + expert execution!
         if (k == 0 && do_ple) {
             const Clock::time_point tp = Clock::now();
-            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
+            if (!gather_verify_ple(ss.ple.table, ple_rows, (size_t) T, h_ple_, err)) return false;
             std::atomic_thread_fence(std::memory_order_seq_cst);
             strata_store_fence();
             ms_host += ms_since(tp);
