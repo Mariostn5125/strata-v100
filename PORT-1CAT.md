@@ -118,7 +118,7 @@ gathers have low useful bandwidth even when shuffles or latency dominate.
 | route_and_plan_256x8_m4, 3-row logits and selections |242.2|0.3|0.03|
 | gdn_step_norm_multi |183.9|165.6|18.4|
 | native_quantize_q8_1, FP32 in and Q8_1 out |178.2|15.1|1.7|
-| attn_chunk_pre75, Q alone (1,980 queries × 16 × 256 × 4 bytes) |150.1|≥2.3|≥0.25|
+| attn_chunk_pre75, Q alone (1,512 queries × 16 × 256 × 4 bytes) |150.1|≥1.7|≥0.19|
 | bf16_f32_mmvf_multi_aux_cta, router weights |149.9|136.0|15.1|
 | gdn_ab_multi, alpha and beta weights |134.8|28.3|3.1|
 | wait_flag_ge, host wait |102.3|—|—|
@@ -150,3 +150,20 @@ disables TSUM to enable q8_v70. This also dispatches the basic HC kernels.
 Trial HC (e415870d2) allows the existing sm_70 split up and down reductions
 independently. The warp GDN trial will affect verifier reads. The traced
 batched commit already uses a different, high-throughput kernel.
+
+## Throughput and ID checks
+
+base.ids holds six temperature-zero input/output pairs. Prompt lengths are
+61, 53, 56, 54, 64 and 14,481. Each produced 256 IDs. The engine read the
+long prompt's 14,476 bulk tokens as two equal chunks of 7,238. The original
+ID log including timing fields hashes to
+0576fcba5133640dd2bb0cbc5fec17ac6967739064c5c29394e4ae76bda755bf.
+
+07:08 UTC, two bench.py passes, one start. Each decode number averages
+four 512-token sampled generations. Short prefill took 1,533 then 1,095 ms
+with zero reused IDs in both. The first coincided with the HC link and
+copy. Keep both data points and repeat the reference before final selection.
+
+| Arm | Story | Code | Think | 3,274 | 13,324 | IDs |
+|---|---:|---:|---:|---:|---:|---|
+| base |129.70|176.30|177.93|2135.5 / 2989.1|3088.8|1,536 reference|
