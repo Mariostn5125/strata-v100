@@ -67,6 +67,12 @@ The pair prompt rate includes scheduling through both first tokens. Decode uses 
 - Single-slot JSON SHA-256 378fc6565b13c557a51849125ea81f1424e93b2e0eda84cab9021daf36a9e63c
 - Two-slot JSON SHA-256 7126e8e39fee69da961678ff8519e36454682144cb3c5d31713c2e3e5292cc7d
 
+## Hot row experiment · 256,000-token RP and code inputs
+
+A separate binary, build-ple/strata, implements the sm_70 single-slot trial. STRATA_PLE_HOT_MIB selects the VRAM budget and STRATA_PLE_HOT_PROFILE names the ordered uint32 row index file. It requires --ple-io mmap. The host sorts the selected IDs, decodes them in bounded blocks using PleTable and uploads the original float values. The host index maps row IDs to GPU slots. During prompt and verify gathers the reader looks up each row, packs the remaining SSD mmap reads into a pinned buffer, and sends a small row directory with the misses. A warp per head copies the requested floats into the existing PLE input. The graph uses the same fixed device pointers across replays. Other PLE reads retain the normal reader. No full-table copy or RAM lock. The page cache remains under OS control.
+
+The baseline disk run uses the recommended lossless binary with direct PLE and its existing bounded host cache. Compare against both direct and an unlocked mmap control to separate the I/O policy change from the effect of VRAM hits. Two 512-token continuations per workload at temperature zero. The same full prompt hashes and all output IDs are checked against the corresponding 262K mixed-gateup reference. Unlike the low-diversity archive benchmark, these held-out inputs expose PLE I/O bottlenecks. The two passes share the same engine session. System page cache is not flushed between servers. These results include storage variability.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
