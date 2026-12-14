@@ -288,3 +288,17 @@ g14main is the token reference. Five prompts in ./cfg/gguf/main.py (code, story,
 | g14own main --no-prefill-borrow |164.95|118.35|169.53|2960.90|3087.05|
 
 Both arms exactly matched the five fixed prompts. The private buffers kept all experts resident but changed the 13k benchmark answer from 3 to 11 tokens. On two additional 256-token greedy checks at 3,165 and 13,615 input tokens the first divergence was none and **41**, respectively (zero-based). Reject g14own. In serve, the borrowed path's lend() balances the chunks, while owned buffers skip that step and take the full 8,192. Trial STRATA_V100_EQUAL=1 keeps the equal cut for the resident path via the existing force_chunk plan. Check both long prompts and the short set.
+
+## Controlled comparisons on the v1.4 pack
+
+A fresh main pair (g14main2) avoids the first pair's cold long-prompt outlier. Read rates in tokens/s, two complete bench.py passes each. Only compare decode for decode changes, prompt for prompt changes. Story varies appreciably between restarts.
+
+| Arm | Code | Story | Think | 3,274 | 13,324 | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+|g14main2 unmodified|163.20|114.03|167.25|2069.05|2755.35|Repeat reference|
+|g14moe|156.18|106.90|151.75|1947.85|2677.30|Slower decode|
+|g14head|162.15|112.68|165.57|2345.70|2794.00|No decode gain, costs 515 MiB|
+|g14mma|165.75|118.08|169.82|2326.25|2772.60|Long prompt +0.63%, test without I/O|
+|g14eq|161.93|118.67|164.95|2940.45|3104.65|Prompt +42.12% and +12.68%|
+
+Each row matched all five sets of 256 IDs. g14eq also matched all 512 additional long-prompt IDs (g14longeq, first difference none/none). The 13,615-token prompt again read 13,610 prefill tokens as two 6,805-token chunks before the five-token suffix. Both benchmark passes at 13,324 prompt tokens also restored the three-token completion and read 13,319 prefill tokens in chunks of 6,660. The provisional config now selects --no-prefill-borrow with STRATA_V100_EQUAL=1.
