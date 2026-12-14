@@ -120,6 +120,9 @@ int main(int argc, char** argv) {
         std::vector<float> yref;
         std::vector<int> vars = {1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26};
         if (q4) for (int v = 27; v <= 45; ++v) vars.push_back(v);
+#ifndef STRATA_USE_HIP
+        if (q4) for (int v = 46; v <= 48; ++v) vars.push_back(v);
+#endif
         for (int var : vars) {
             strata::kernels::df2_gemm_variant(var);
             {   // bitwise against variant 1

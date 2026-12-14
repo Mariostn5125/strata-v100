@@ -67,7 +67,7 @@ It checks each response length and proposal counters and rejects a baseline that
 The comparison passed a synthetic protocol check and caught one deliberately changed ID at index 195.
 The five prompts tokenize to 40, 48, 97, 36 and 35 input tokens respectively.
 
-## the V100 host run plan
+## the V100 host procedure
 
 Use `./cfg/run.sh` for the private runs. Each starts under
 `flock /run/gpu.lock` with an open window and an empty compute-process query.
@@ -87,20 +87,11 @@ No service changes. Logs, configs and token IDs stay in that private directory.
   `think` but the script disables thinking tags for every workload. The greedy train prompt opens
   the thinking tag. The speed and equality checks answer different questions.
 
-At 22:01 UTC on 2026-12-13 the GPU window was still closed. No CUDA run had started.
-The CPU-only queue in `./cfg/sweep.py` waits for the marker before each
-run and retries after a revoked window. It records progress in `./work.txt`
-and `./cfg/sweep.log`. After the first greedy comparison, it writes results
-below and refreshes the patch. A mismatch stops the queue for review.
+The private server uses a separate home and log directory and sets
+`STRATA_KEEP_LEFTOVERS=1` and `STRATA_OOMD_ROOM=0`. Results are in
+`results.jsonl`. Each label has an engine log with suffix counters.
 
-The planned sweep holds confidence at 0.35 across widths 4–8, checks 0.20 and 0.50 at width 6,
-and compares the BF16 selector at width 6 and 0.35. The script runs the requested benchmark
-unchanged and reads suffix counts from the corresponding engine log. The private server sets
-`STRATA_KEEP_LEFTOVERS=1` and `STRATA_OOMD_ROOM=0`. It uses a separate home and log directory.
-The benchmark JSONL is `results.jsonl`. A launch config is conditional on
-a speed win and a successful greedy check of the selected configuration.
-
-## Kernel experiments prepared before the window
+## Volta tuning
 
 The original short-context attention benchmark passed `ctx + 5000` to a 2,048-key sliding
 window. Every requested length therefore used all 2,047 context keys. The revised benchmark uses
@@ -108,8 +99,7 @@ the requested context, retains wraparound coverage at full length and accepts `q
 16:2 GQA. The GEMM tool accepts `cols=N` and checks nonuniform weight codes. The CPU-reference
 parity test now also covers the Qwen4 projections and widths 1–8.
 
-The original `strata` binary remains the sweep baseline. Three candidate changes are isolated
-under `build-v100` pending measurement.
+The first sweep used the original GPU kernels. Three optimizations were tested separately.
 
 - Center each packed Q4 byte before the integer dot product. Adding 120 to 0–15 stays within a byte.
   Toggling bit 7 then represents −8 through 7 in two's complement. An exhaustive CPU check
@@ -119,6 +109,18 @@ under `build-v100` pending measurement.
 - Split 32 attention queries per block into 16 or 8 with the same 128-key chunks and FP32 accumulation.
   CUDA 12.8 reports 210 registers/thread and 43,040 shared bytes for 32 queries, 168 and 32,288
   for 16, and 168 and 26,912 for 8. These figures describe resource usage only.
+
+The signed Q4 table selects variants 46 (small), 47 (gate + up) and 48 (remaining Qwen4
+matrices) by shape. All 240 CPU parity cases passed and 328 comparisons at each of 3 and 8
+output columns matched the reference bitwise. The microbenchmark estimate for all projections
+combined dropped from 668 to about 450 µs per round. Set `STRATA_DF2_SM70=0` to disable
+the new Volta defaults. Manual GEMM overrides remain available.
+
+At width 8 and confidence 0.35 the 16-query and 8-query prototypes matched the baseline's
+seven proposals and reported confidences (four decimals) at all 584 greedy anchors.
+Both also matched the undrafted 1,280 target tokens. The measured GPU time for the drafter
+fell from 1.5121 ms/round to 1.2579 and 1.2345 respectively. At 2,047 context keys the
+8-query kernel took 87.2 µs versus 66.1 µs before tuning and 55.0 µs for 16 queries.
 
 ## GPU validation
 

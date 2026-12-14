@@ -1065,8 +1065,14 @@ __global__ void __launch_bounds__(WARPS * 32) gemm4_kernel(Df2Segs segs, const i
 // The Q4_0 GEMM with R rows a warp (R = 4, 2, 1) instead of 8, as gemm_rows_kernel is to gemm8_kernel: a group of 8 rows is shared by 8 / R warps, each reading only its
 // rows' nibbles and scales; every output keeps the arithmetic of gemm4_kernel (same steps in the same order per lane, the same xsum and shuffle tree), so the result is bitwise
 // the same.  The activations' per-column sum is recomputed by each of the group's warps (4 dp4a a column and step).
-template <int WARPS, int R, int UNR>
+template <int WARPS, int R, int UNR, bool Signed>
 __global__ void __launch_bounds__(WARPS * 32) gemm4_rows_kernel(Df2Segs segs, const int8_t* xq_, const float* xd_, int n_in, int ncols) {
+    // Packed signed bytes: q + 120 is 120..135 and cannot carry between bytes.
+    // Toggling each sign bit gives q - 8 before the dot product, once per weight.
+    auto unpack_q4 = [](uint32_t x) {
+        if constexpr (!Signed) return (int) (x & 0x0f0f0f0fu);
+        return (int) (((x & 0x0f0f0f0fu) + 0x78787878u) ^ 0x80808080u);
+    };
     const int8_t* DF2_PDL_RESTRICT xq = xq_;
     const float* DF2_PDL_RESTRICT xd = xd_;
     constexpr int SUBS = 8 / R;
@@ -1091,7 +1097,7 @@ __global__ void __launch_bounds__(WARPS * 32) gemm4_rows_kernel(Df2Segs segs, co
 #pragma unroll
         for (int r = 0; r < R; ++r) {
             const uint2 raw = wq[(size_t) st * 256 + r * 32];
-            w[r] = make_int4((int) (raw.x & 0x0F0F0F0Fu), (int) ((raw.x >> 4) & 0x0F0F0F0Fu), (int) (raw.y & 0x0F0F0F0Fu), (int) ((raw.y >> 4) & 0x0F0F0F0Fu));
+            w[r] = make_int4(unpack_q4(raw.x), unpack_q4(raw.x >> 4), unpack_q4(raw.y), unpack_q4(raw.y >> 4));
             dw[r] = __half2float(wd[(size_t) st * 128 + r * 16]);
         }
         if constexpr (kDf2PdlPrefetch) { if (st == 0) pdl_wait(); }
@@ -1101,10 +1107,13 @@ __global__ void __launch_bounds__(WARPS * 32) gemm4_rows_kernel(Df2Segs segs, co
 #pragma unroll
         for (int c = 0; c < 8; ++c) {
             const int4 x = xv[(size_t) c * (n_in / 16) + st * 32];
-            int xsum = STRATA_DP4A(0x01010101, x.x, 0);
-            xsum = STRATA_DP4A(0x01010101, x.y, xsum);
-            xsum = STRATA_DP4A(0x01010101, x.z, xsum);
-            xsum = STRATA_DP4A(0x01010101, x.w, xsum);
+            int xsum = 0;
+            if constexpr (!Signed) {
+                xsum = STRATA_DP4A(0x01010101, x.x, 0);
+                xsum = STRATA_DP4A(0x01010101, x.y, xsum);
+                xsum = STRATA_DP4A(0x01010101, x.z, xsum);
+                xsum = STRATA_DP4A(0x01010101, x.w, xsum);
+            }
 #pragma unroll
             for (int r = 0; r < R; ++r) {
                 int isum = STRATA_DP4A(w[r].x, x.x, 0);
@@ -1116,7 +1125,19 @@ __global__ void __launch_bounds__(WARPS * 32) gemm4_rows_kernel(Df2Segs segs, co
         }
     }
     pdl_trigger();
-    df2_reduce_store_cols<R>(acc, lane, ncols, sg, row0 + sub * R);
+    if constexpr (Signed) {
+        // Pack the eight columns into the same butterfly. Each producing lane owns
+        // one column for all R rows, preserving the 16, 8, 4, 2, 1 reduction order.
+        const int c = s26ts::tsum_token<8>(lane);
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            const float sum = s26ts::tsum<8>(acc[r], lane);
+            if ((lane & 3) == 0 && c < ncols)
+                sg.y[(size_t) c * sg.n_out + row0 + sub * R + r] = sum;
+        }
+    } else {
+        df2_reduce_store_cols<R>(acc, lane, ncols, sg, row0 + sub * R);
+    }
 }
 
 // Clean-room MIT sm_80+ INT8 Tensor Core DFlash2 GEMM (Ampere RTX 3090 + Blackwell RTX 5090 / PRO 5000).
@@ -1947,6 +1968,23 @@ bool df2_current_dev(int& dev) {
     return true;
 }
 
+// Keep the legacy FP32 / v17 path available for comparisons on Volta.
+bool df2_tune_sm70(int dev) {
+    static strata::core::PerDeviceFlag<> sm70_dev;
+    return sm70_dev.get(dev, [](int d) {
+        if (strata::qwen_defaults_026()) return false;
+        if (const char* e = std::getenv("STRATA_SM70_PERF"); e && e[0] == '0') return false;
+        if (const char* e = std::getenv("STRATA_DF2_SM70"); e && e[0] == '0') return false;
+        int major = 0, minor = 0;
+        if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, d) != cudaSuccess ||
+            cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, d) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return false;
+        }
+        return strata::cc_major_of(major) == 7 && strata::cc_minor_of(minor) == 0;
+    });
+}
+
 bool df2_dev_is_sm80_plus(int dev) {
     static strata::core::PerDeviceFlag<> sm80_dev;
     return sm80_dev.get(dev, [](int d) {
@@ -2145,7 +2183,11 @@ void df2_attention_variant(int v) { g_attn_variant = v; }
 // <=3072: v31 (1w x 1r), <=6144: v40, >6144: v45 (1w x 8r) (measured bitwise winners across all 16 Qwen4 & Flash-Next shapes on sm_120).  gfx12 (R9700, gfx1201, p620, 8 columns, cold weights, two bench runs): the same shape with unroll 1
 // (26) is 25-45% faster on every matrix of 1000 rows and more (gate+up 56 -> 44.5 us, down 39 -> 23.4, qkv 26.8 -> 21.4, o 23.6 -> 14.9, fc 61.5 -> 35.2, kv 15.2 -> 10.0), and one
 // warp a row with unroll 1 (31) is 2x faster on the 256 and 640 row matrices (akp / mkp 12.1 -> 6.3 us, selector 11.1 -> 5.2); all bitwise the same results.
-static int df2_q4_auto(int rows) {
+static int df2_q4_auto(int rows, int n_in) {
+#ifdef DF2_Q4_AUTO
+    return DF2_Q4_AUTO(rows);
+#endif
+    (void) n_in;
 #if defined(STRATA_USE_HIP)
     static strata::core::PerDeviceFlag<> rdna34_dev;   // per card (#4431): RDNA3 (gfx1100..gfx1151) + RDNA4 (gfx12) Wave32 tuning
     int dev = 0;
@@ -2158,7 +2200,15 @@ static int df2_q4_auto(int rows) {
     if (rdna34) return rows <= 640 ? 31 : 26;
 #elif !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
     int dev = 0;
-    if (df2_current_dev(dev) && df2_dev_is_sm120(dev)) {
+    // Qwen4 35B uses eight columns of work even for a shorter verify prefix.
+    if (!df2_current_dev(dev)) return 17;
+    if (df2_tune_sm70(dev)) {
+        if (n_in == 2048 && (rows == 256 || rows == 512)) return 46;   // selector, KV and AKP
+        if (n_in == 2048 && rows == 12288) return 47;                   // gate + up
+        if ((n_in == 2048 && rows == 2560) ||
+            (rows == 2048 && (n_in == 2048 || n_in == 6144 || n_in == 10240))) return 48;
+    }
+    if (df2_dev_is_sm120(dev)) {
         // Measured RTX 5090 (sm_120) bitwise winners across all 16 Qwen4 & Flash-Next shapes:
         // <=3072: v31 (1w x 1r), <=6144: v40, >6144: v45 (1w x 8r).
         return rows <= 3072 ? 31 : rows <= 6144 ? 40 : 45;
@@ -2167,9 +2217,6 @@ static int df2_q4_auto(int rows) {
     (void) rows;
     return 17;
 }
-#ifndef DF2_Q4_AUTO
-#define DF2_Q4_AUTO(rows) df2_q4_auto(rows)
-#endif
 
 // The Q8_0 variant by matrix size (rows = all the launch's output rows).  On sm_120 (RTX 50 / RTX PRO Blackwell,
 // gated on STRATA_SM120_PERF and not STRATA_DEFAULTS=026, strictly excluding sm_121 GB10): eliminate the rows >= 15000
@@ -2253,8 +2300,8 @@ void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_
 #endif
     if (mats[0].q4) {   // the Q4_0 pack: 4 warps a block when the rows allow, else 2; the rows-a-warp variants (bitwise the same results) by matrix size
         static const int tune4 = [] { const char* e = std::getenv("STRATA_DF2_GEMM4"); return e ? std::atoi(e) : 0; }();   // 0: the table; 1: 8 rows a warp as before; 10 and up: that variant for every matrix (bench / A/B)
-        int v4 = g_gemm_variant != 0 ? g_gemm_variant : tune4 >= 10 ? tune4 : tune4 != 0 ? 1 : DF2_Q4_AUTO(rows);
-#define DF2_ROWS4_CASE(V, W, R, U) case V: launch_pdl(gemm4_rows_kernel<W, R, U>, dim3((rows / 8) * (8 / R) / W), dim3(W * 32), 0, st, segs, xqp, xd, n_in, ncols); break;
+        int v4 = g_gemm_variant != 0 ? g_gemm_variant : tune4 >= 10 ? tune4 : tune4 != 0 ? 1 : df2_q4_auto(rows, n_in);
+#define DF2_ROWS4_CASE(V, W, R, U) case V: launch_pdl(gemm4_rows_kernel<W, R, U, (V >= 46)>, dim3((rows / 8) * (8 / R) / W), dim3(W * 32), 0, st, segs, xqp, xd, n_in, ncols); break;
         switch (v4) {
             DF2_ROWS4_CASE(10, 4, 4, 2)
             DF2_ROWS4_CASE(11, 4, 2, 2)
@@ -2292,6 +2339,11 @@ void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_
             DF2_ROWS4_CASE(43, 4, 4, 1)
             DF2_ROWS4_CASE(44, 8, 1, 1)
             DF2_ROWS4_CASE(45, 1, 8, 1)
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+            DF2_ROWS4_CASE(46, 1, 1, 8)
+            DF2_ROWS4_CASE(47, 1, 4, 1)
+            DF2_ROWS4_CASE(48, 2, 2, 4)
+#endif
             case 2: launch_pdl(gemm4_kernel<2>, dim3(rows / 16), dim3(64), 0, st, segs, xqp, xd, n_in, ncols); break;
             default: if (rows % 32 == 0) launch_pdl(gemm4_kernel<4>, dim3(rows / 32), dim3(128), 0, st, segs, xqp, xd, n_in, ncols);
                      else launch_pdl(gemm4_kernel<2>, dim3(rows / 16), dim3(64), 0, st, segs, xqp, xd, n_in, ncols);
