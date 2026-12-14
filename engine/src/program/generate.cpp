@@ -22814,10 +22814,10 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
-#if defined(STRATA_Q4_OPT) && defined(STRATA_PREFILL_FUSED) && !defined(STRATA_PREFILL_MMQ) && !defined(STRATA_USE_HIP)
+#if defined(STRATA_Q4_OPT) && defined(STRATA_PREFILL_FUSED) && !defined(STRATA_PREFILL_MMQ) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)
                 // A private buffer normally skips lend(), including its equal cut.
                 // Keep the resident GGUF's prompt boundaries when the loan is removed.
-                if (o.no_prefill_borrow && o.batch <= 1 && stages.empty() && !multi_gpu && !peer.valid() &&
+                if (o.no_prefill_borrow && !o.prefill_auto && o.batch <= 1 && stages.empty() && !multi_gpu && !peer.valid() &&
                     !o.prefill_head_alias && b0 - a0 > sp.chunk() && sp.chunk() == o.prefill_chunk) {
                     static const bool equal_owned = [] {
                         const char* v = std::getenv("STRATA_V100_EQUAL");
@@ -22835,7 +22835,7 @@ int main(int argc, char** argv) {
                             plan.from = a0;
                             plan.to = b0;
                             plan.single = false;
-                            plan.chunked = false;
+                            plan.chunked = false;  // no pipeline overlap on a single device
                             std::fprintf(stderr, "strata prefill: Volta resident prompt %lld tokens, chunks of %lld\n",
                                          (long long) n, (long long) c);
                         }

@@ -312,7 +312,6 @@ bool NativeHead::to_host(std::string& err) {
         err = "native head: the head could not be moved to host memory";
         return false;
     }
-    if (type_ == 8) strata::kernels::native_q8_0_sm60_release(weights_);
     cudaFree(weights_);
     weights_ = dp;
     host_ = hp;

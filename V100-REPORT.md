@@ -321,3 +321,7 @@ Nsight Systems g14pro, unmodified main, CUDA graph nodes enabled. NVTX marks sur
 | gdn_step_norm_multi_kernel |184.5| Volta FP16 128×128 |7.6|
 
 The all-resident verifier waits on host PLE rows before layer 1. The median wait in this short cold trace was 4.11 ms per window. Test keeping PLE in RAM and earlier flag publication separately. The dense prompt path uses native Volta tensor operations. g14pack added STRATA_PF_W16_CACHE_MIB=2048 to g14eq, reaching 2985.75 and 3104.30 prompt tokens/s with 2,048 MiB more VRAM (26,518 vs 24,470 MiB). All five greedy outputs matched, but no prompt gain above noise. Decode 166.70/123.22/173.00 cannot be attributed to this prompt-only change. Reject.
+
+## Selection for a clean build
+
+The private-buffer retest g14eqmma reached 2622.95 / 3047.80 prompt tokens/s, below g14eq. The extra per-block scale correction did not produce an end-to-end win for Q4_K. Remove the trial MMA, MoE and packed head changes from the final engine, retaining the experiments in git history. g14early (STRATA_VERIFY_EARLY_PLE_FLAG=1) gave 159.00/114.30/162.78 decode and 2946.35/3093.15 prompt. Reject. g14ple (--ple-io ram) gave 167.03/123.60/171.10 decode, +3.15%/+4.15%/+3.73% against g14eq, and 2977.65/3093.75 prompt. These three arms each matched all 1,280 greedy IDs. Check the RAM option against another trace and a fresh binary. The clean build in build-strata-fast uses the same flags as build-strata-base. Restrict the equal-cut option to explicit prefill sizes.
