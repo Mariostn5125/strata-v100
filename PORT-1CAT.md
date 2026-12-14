@@ -543,3 +543,10 @@ At depths 1 through 5 the sampled requests used 1069, 1059, 821, 566,
 rounds rose from 143 to 158 on the first pass. Story +0.53%, code +2.10%,
 think +4.95%, RP +0.61%. Recheck high acceptance with independent passes
 and temperature-zero IDs on the train prompt.
+
+10:17 UTC. roll2 was exact on the same 3,072 replayed output IDs. Three
+bench.py passes gave 129.33 / 178.78 / 184.52. Two RP passes gave
+127.45 / 118.85 / 118.15, mean 121.34. All changes vs ref3 were below
+3%. Remove mode 2. The remaining mode has a device and serial-request
+guard. The host window_rule_test passed, including all five depths,
+the 16-round horizon and clamping of accepted suffix extensions.
