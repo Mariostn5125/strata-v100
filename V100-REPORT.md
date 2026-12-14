@@ -57,6 +57,19 @@ Each server uses `--batch 2 --max-context 262144 --kv int8 --kv-resident 65536` 
 
 With the engine's default STRATA_BATCH_DECODE_SHARE=0.5, the first writer gets half a chunk's reading time between chunks of the second input. On the first 131,072-token pair, one answer ended 32.92 seconds before the other emitted its first token. To measure concurrent decode, also test all three modes with STRATA_BATCH_DECODE_SHARE=0. This pauses the first writer during the other prompt read. It can cause long stalls for interactive users. Aggregate decode counts IDs strictly after the later first token through the earlier last token, divided by that overlap. Paired prompt rate divides total input tokens by elapsed time from the first engine entry to both first tokens, including admission and scheduling. It is an effective user workload rate.
 
+### Default interleaving · MTP for solo requests, no slot drafts
+
+ctxplain used 27,963 MiB peak and had 4,804 MiB minimum free. All five fixed prompts matched. Two passes at each depth. Signed overlap is negative where the first answer finished before the second began. Wall time includes both clients' HTTP work from request to completion.
+
+| Input per slot | Pair prompt tok/s | Aggregate concurrent decode tok/s | Overlap s | Wall s | First story difference vs solo |
+|---|---:|---:|---:|---:|---:|
+| Short | — |154.86|6.58|7.09|none|
+| 32,768 |2588.04|131.86|2.33|30.64|33|
+| 131,072 |2670.65| — |−32.78|103.06|none|
+| 256,000 |2538.77| — |−84.16|207.80|31|
+
+The early differences repeated in both passes. Indices start at zero. The existing Volta equal-chunk option runs only for a solo engine. In ctxdf the long prefill segments use 8,191, 8,192 and 8,000 as the respective chunk sizes. Two-slot engines normally read in chunks of 8,192. The two depths with different chunk boundaries are the two that failed the extra story check.
+
 # GGUF v1.4 · main strata program on the V100 host
 
 ## Final GGUF result · 14 Dec 2026 UTC
