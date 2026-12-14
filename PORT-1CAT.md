@@ -65,3 +65,13 @@ Independent trials prepared for the next build, all disabled for the baseline.
 | W13 | Compute gate/up pairs together and keep SiLU and Q8_1 in the block | Pending |
 | W2 | Four 32-row tiles with coalesced stores to each entry's exclusive output | Pending |
 | P | Group the 48-entry prompt tiles by expert and load Q4_K with aligned 16-byte reads | Pending |
+
+## Build checkpoints
+
+06:45 UTC. Baseline base.bin built at 8d87588f9 (engine tree unchanged),
+104,306,760 bytes, SHA-256 c08358b57851d70fca0eadab35f4616559f89c518fa52fcd2f2aa30c7508a66d.
+The best.json copy currently points at that executable. Trial sources are
+f90c3fdbc (Q), 92f79a2d0 (G), f0913b499 (R), 53f7cf28a (W13 and W2
+independently switched) and 05a0598c7 (P). These are experimental commits
+for one build. The launch copies q8, gdn, route, w13, w2 and prompt each
+activate one experiment. No 1Cat code was copied. The 06:44 poll was closed.
