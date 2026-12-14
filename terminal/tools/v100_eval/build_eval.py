@@ -43,7 +43,11 @@ def loader(text, keep=None):
                     allow_override_tensor = true;
                 }
 ''')
-    if keep:
+    if keep in ("down", "gate-up"):
+        op = "!=" if keep == "down" else "=="
+        text = insert_once(text, "                    allow_override_tensor = true;\n                }",
+                           f'                    if (tensor_name.find(".ffn_down_exps.") {op} std::string::npos) continue;\n')
+    elif keep:
         key = f'++n_{keep}; break;'
         assert text.count(key) == 1
         text = text.replace(key, f'++n_{keep}; continue;')
@@ -58,8 +62,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('llama', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--keep', choices=['q6', 'q8'],
-                        help='leave one source type unchanged for a sensitivity test')
+    parser.add_argument('--keep', choices=['q6', 'q8', 'down', 'gate-up'],
+                        help='leave one group of tensors unchanged for a sensitivity test')
     args = parser.parse_args()
     base = args.llama.resolve()
     build = base / 'build'

@@ -75,6 +75,7 @@ def split_chat(path, scratch):
 def rp(paths):
     reference = {}
     scores = []
+    sampled = {}
     for path in paths:
         doc = json.loads(path.read_text())
         cold, *calls = doc["records"]
@@ -86,6 +87,8 @@ def rp(paths):
             continue
         if [r["branch"] for r in calls] != ["help", "danger", "run"]:
             raise ValueError(f"incomplete samples in {path}")
+        if doc["mode"] == "mtp":
+            sampled.setdefault(size, [r["ids"] for r in calls])
         scores.append((doc, cold, calls))
     results = {}
     prompts = {}
@@ -97,6 +100,9 @@ def rp(paths):
             if plain["sha256"] != cold["sha256"]:
                 raise ValueError("different greedy prompts")
             match = cold["ids"] == plain["ids"]
+        if cold["generated"] != 256 or cold["reused"] or any(
+                r["generated"] != 512 or r["reused"] != size - 2048 for r in calls):
+            raise ValueError(f"short generation or unexpected checkpoint in {doc['label']}")
         for r in [cold, *calls]:
             if r["prompt"] != size or prompts.setdefault((size, r["branch"]), r["sha256"]) != r["sha256"]:
                 raise ValueError("different test prompts")
@@ -104,6 +110,8 @@ def rp(paths):
             return sum(r[key] for r in calls)
         accepted, offered = total("model_accepted"), total("model_offered")
         results[doc["label"]] = dict(size=size, mode=doc["mode"], greedy=match,
+                                   same_as_mtp=([r["ids"] for r in calls] == sampled[size]
+                                                if size in sampled else None),
                                    greedy_length=cold["generated"], prefill_s=cold["prefill_ms"]/1000,
                                    tokens=total("generated"), tps=1000*total("generated")/total("decode_ms"),
                                    samples=[r["tps"] for r in calls], reused=[r["reused"] for r in calls],

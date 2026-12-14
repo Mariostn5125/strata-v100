@@ -140,9 +140,29 @@ def prepare(folder, tok):
     assert prompts[32768]["prefix"][-30000:] == prompts[131072]["prefix"][-30000:]
 
 
+def supplement(folder, tok):
+    """Test less predictable prose, dialogue without tags, more code and a repeat."""
+    target = folder / "supp"
+    target.mkdir(exist_ok=True)
+    texts = {
+        "story": (HERE / "prose.txt").read_text(),
+        "rp": re.sub(r"<\|im_start\|>(?:user|assistant)\n|<\|im_end\|>", "",
+                     (folder / "rp.txt").read_text()),
+        "code": (HERE.parent / "gguf_writer.py").read_text(),
+        "reasoning": (folder / "reasoning.txt").read_text(),
+    }
+    for key, text in texts.items():
+        n = len(tok.encode(text, parse_special=True))
+        print(key, n)
+        if n < 1537:
+            raise ValueError(f"{key} too short")
+        (target / f"{key}.txt").write_text(text)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("tokenizer", type=Path)
+    parser.add_argument("--supplement", action="store_true")
     args = parser.parse_args()
-    prepare(args.out, tokenizer(args.tokenizer))
+    (supplement if args.supplement else prepare)(args.out, tokenizer(args.tokenizer))
