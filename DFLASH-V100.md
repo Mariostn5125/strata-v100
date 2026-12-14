@@ -653,3 +653,51 @@ The SHA-256 of both 69 × 248,320 float dumps is
 `a52430d259ccf9a0c82a611a28b204fd2a5b88b03e9f4dc6a14b30daacff2998`.
 These two within-runtime controls isolate the pack's effect. Neither implies
 that switching from llama.cpp to Strata preserves the full distribution.
+
+### Tuned launch and repeated throughput
+
+**Use `./cfg/mixed/best.json` for the original v1.4 routed
+weights on the V100 host.** This is the tested `dfmixed512.json` with its own log.
+It enables `STRATA_GU_NT512=1` for 16 warps per block on supported projections.
+The program default stays at 256 on Volta. DFlash2 stays at width 8 and
+confidence 0.35. This config serves on loopback port 8098 and leaves the
+production service unchanged.
+
+With 512 threads, all five greedy outputs again matched the direct original
+reference, **1,280/1,280 IDs**, with unchanged accepted/offered counts.
+The respective rates for code, story, reasoning, SQL and science were
+160.3, 136.6, 253.5, 135.3 and 155.7 tok/s. All five were 1.1–2.0% faster
+than fused 256 on the same tokens.
+
+For sampled speed, the table pools two server starts and four completions per
+workload for each setting. The default rows include the final binary's `rep`
+runs above plus the `256b` runs. The 512-thread runs used mixed, uniform,
+uniform, mixed order (labels ending in `512` and `512b`). Each cell gives
+mean generated tok/s and accepted / offered draft tokens excluding suffix
+lookup. Prompt columns average the two prefill calls at each length.
+
+| DFlash2 target and threads | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| Uniform 256 | 192.1 · 1424/2251 (63.3%) | 131.4 · 846/1705 (49.6%) | 224.5 · 1564/2129 (73.5%) | 2,942 | 3,071 |
+| Mixed 256 | 180.2 · 1388/2367 (58.6%) | 131.9 · 858/1676 (51.2%) | 223.9 · 1565/2137 (73.2%) | 2,828 | 2,988 |
+| Uniform 512 | 196.1 · 1429/2328 (61.4%) | 137.9 · 855/1654 (51.7%) | 224.3 · 1532/2187 (70.1%) | 2,956 | 3,096 |
+| **Mixed 512** | **191.2** · 1428/2330 (61.3%) | **133.2** · 838/1686 (49.7%) | **222.2** · 1541/2134 (72.2%) | 2,847 | 2,984 |
+
+Relative to the default uniform build, mixed 512 changed code by −0.4%, story
+by +1.3% and think by −1.1%, averaging **−0.27%** across all 12 decode calls.
+When **both packs use 512 threads**, mixed trails uniform by 2.5%, 3.5% and
+1.0%, averaging **−2.12%**. The prefill penalty is 3.7% and 3.6% respectively.
+The original experts require 8.36% more bytes than the uniform version.
+The measured penalty is small, but a speed-neutral conversion cannot be claimed.
+
+Against the mixed MTP control on the final binary (`mtpmixedrep`, default 256
+threads), the chosen DFlash2 config gained **14.3% code, 4.3% story and 26.3%
+think**. These compare launch choices including the thread setting. Differences
+of a few percent can reflect sampling noise. The unseeded runs use different
+texts and acceptance rates, and only the greedy test fixes the generated IDs.
+
+The branch patch `./mixed-gateup.patch` applies on top of
+`dflash-sm70` at `dde17083c`. The two patches are incremental. Checksums of
+the temporary probe dumps, per-prefix metrics, greedy IDs and server logs
+remain in the private config directory. The raw logits were removed after
+verification.
