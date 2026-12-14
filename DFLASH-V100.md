@@ -361,6 +361,28 @@ The raw paired rows are in `./cfg/follow/comparison.csv`. Use
 `metrics.py comparison.csv` for the table or add `--split-chat ref.bin` before removing
 the temporary reference logits to reproduce the breakdown.
 
+### Check with fresh prose and unmarked dialogue
+
+A second four-way test uses a newly written story, the station scene with the role
+headers and delimiters stripped, a different Python file and the original reasoning
+control. Each has 1,280 positions. The control reproduced every paired CSV row exactly.
+Removing tags changes the conditioning and the token boundaries. The two versions of
+the scene overlap, so the two tests are reported separately.
+
+| Input | Mean KL | p99 KL | Top-1 same | Original PPL | Uniform PPL | Relative change |
+|---|---:|---:|---:|---:|---:|---:|
+| Original swimming-pool story | 0.02663 | 0.20230 | 91.64% | 7.3561 | 7.3825 | +0.36% |
+| Station dialogue without chat tags | 0.03331 | 0.24838 | 90.55% | 10.9410 | 10.8626 | −0.72% |
+| Python writer | 0.00536 | 0.07206 | 98.83% | 1.7614 | 1.7504 | −0.63% |
+| Reasoning repeat | 0.02030 | 0.20093 | 93.91% | 5.0840 | 5.1945 | +2.17% |
+| **Second test** | **0.02140** | **0.19638** | **93.73% (4,799/5,120)** | **5.18136** | **5.19639** | **+0.290%** |
+
+The 0.01 reference is met on both Python excerpts. Fresh prose, unmarked dialogue and
+reasoning all exceed it. This supports a real distribution change even away from chat
+boundaries. The second test is in `follow/supp`. Both 64-position replay checks returned
+zero KL. The 5.09 GB reference file was removed after verifying target IDs, losses and
+argmaxes on 24 rows per run against an independent NumPy computation.
+
 ### Which tensors matter?
 
 Four partial overlays use the same original logits and positions. Each row leaves all
