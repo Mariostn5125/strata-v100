@@ -73,6 +73,28 @@ A separate binary, build-ple/strata, implements the sm_70 single-slot trial. STR
 
 The baseline disk run uses the recommended lossless binary with direct PLE and its existing bounded host cache. Compare against both direct and an unlocked mmap control to separate the I/O policy change from the effect of VRAM hits. Two 512-token continuations per workload at temperature zero. The same full prompt hashes and all output IDs are checked against the corresponding 262K mixed-gateup reference. Unlike the low-diversity archive benchmark, these held-out inputs expose PLE I/O bottlenecks. The two passes share the same engine session. System page cache is not flushed between servers. These results include storage variability.
 
+### Measured budgets
+
+All three VRAM runs and disk passed all 1,792 fixed and extended IDs plus 2,048 evaluation IDs per setting. Each budget kept all experts resident. Hits count actual lookups in the PLE gather, including unaccepted tokens in speculative verify. Mean hit fractions are rounded to two decimals. The engine tested slightly fewer than 256,000 prompt IDs in the prefill gather because it handles the last five in the suffix.
+
+| VRAM budget | RP prompt hits | RP verify hits | Code prompt hits | Code verify hits | Preload s | Peak MiB | Min free MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct SSD | — | — | — | — | — |28933|3834|
+| 256 MiB |38.88%|33.20%|35.40%|26.09%|23.42|29189|3578|
+| 512 MiB |43.68%|36.40%|38.67%|28.71%|9.06|29445|3322|
+| 1,024 MiB |48.38%|40.44%|42.01%|30.64%|29.81|29957|2810|
+
+| Setting | RP prompt | RP decode 1 / 2 | Mean | Code prompt | Code decode 1 / 2 | Mean |
+|---|---:|---|---:|---:|---|---:|
+| Direct SSD |1522.20|61.3 / 82.2|71.75|1681.75|110.1 / 109.7|109.90|
+| 256 MiB |1509.00|91.2 / 117.4|104.30|1760.70|114.5 / 153.7|134.10|
+| 512 MiB |1600.55|116.2 / 117.3|116.75|1846.00|154.7 / 152.0|153.35|
+| 1,024 MiB |1981.95|113.8 / 114.9|114.35|1928.90|153.6 / 152.0|152.80|
+
+Rates in tokens/s at 256,000 input IDs. Minima were observed during the 250 Ki requests. The 1,024 MiB budget adds 23.8% RP prefill and 4.5% code prefill over 512 MiB, with decode inside 3% and 512 MiB less headroom. It leaves 250 MiB above a conservative 2.5 GiB free target. Cold startup cost is separate. The 256 MiB arm reported 745,780 major faults on the first roleplay request and zero on the repeat. Warmth matters, including for direct SSD. A faster repeat alone does not establish a cache win.
+
+The CPU tool terminal/tools/v100_eval/ple_profile.py reproduced all 2,097,152 ordered indices byte for byte from the private train.rp and train.py.txt files. Test configs hot256, hot512 and hot1024 use the same selected prefixes. The per-budget timings are in .loads and .engine.log files under ./cfg/lossless, alongside disk, mixedextra, residentref, solo, dual and cold.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
