@@ -155,7 +155,7 @@ The Qwen4 convolution stride is 512 with 2,048 channels and groups of 16. Specia
 dimensions lets the compiler fold integer divisions and bounds checks. Median times over three
 runs of 2,000 calls fell from 2.75 to 2.53 µs for convolution plus quantization and from 6.19
 to 5.26 µs for the residual, RMS and quantization kernel. The output hashes matched.
-The integrated test of the specialized kernels took 1.2037 GPU ms/round (1.2277 wall)
+The linked Release binary with the specialized kernels took 1.2070 GPU ms/round (1.2294 wall)
 and retained all 584 draft traces and 1,280 undrafted output IDs. With the new kernel
 defaults disabled in the same attention/GEMM build, the drafter took 1.5163 GPU ms/round.
 
@@ -169,8 +169,7 @@ the context projection at three columns from 28.0 to 30.9 µs. Including that ch
 
 ### Greedy output
 
-The first runs at widths 6, 7 and 8 with confidence 0.35 each matched all 1,280 undrafted IDs.
-The table shows the integrated width-8 run at 0.35 (`dfcheck`) with lookup disabled.
+The optimized Release binary matched all 1,280 undrafted IDs with 8 / 0.35.
 
 | Prompt | Identical tokens | Accepted / offered | Acceptance |
 | --- | ---: | ---: | ---: |
@@ -180,45 +179,54 @@ The table shows the integrated width-8 run at 0.35 (`dfcheck`) with lookup disab
 | sql | 256/256 | 111/205 | 54.1% |
 | science | 256/256 | 128/218 | 58.7% |
 
-With `--launch-settings`, the plain run used normal scheduling and no lookup. The width-8
-run also used the regular cache and suffix lookup. Both produced all 1,280 reference IDs.
+## Sampled decode by server run
 
-### Sampled decode
+Each workload cell shows mean generated tok/s and the pooled drafter acceptance rate.
+The log’s suffix lookup counters are subtracted before pooling. OS read MB sums the
+storage reads reported by the engine across the six workload requests, excluding warm-up
+and long prefill. The benchmark asks for cache_prompt=false. Logs still show partial
+prompt reuse on the second request. No measurements were discarded.
 
-Each cell shows mean decode tok/s and drafter acceptance. Acceptance pools accepted and
-offered drafts across both calls after subtracting the engine’s suffix lookup counters.
-The benchmark requests no prompt cache. Engine logs show partial prompt reuse on repeats.
-Each label is a fresh server. Sampling, completion lengths and clock variation can move
-these measurements, especially on the train problem. Small differences are inconclusive.
+DFlash2 settings give maximum verify width / draft confidence. The selector is Q4 unless
+marked BF16. The broad vocabulary has 106,299 entries, compared to 40,525 for English.
+The two calls per case are unseeded. Small speed differences can reflect the generated
+text or storage traffic. The raw per-request results are in results.jsonl.
 
-#### Before kernel tuning
+### Original kernels
 
-| Run | Code | Story | Think |
-| --- | ---: | ---: | ---: |
-| mtp3 | 168.2 · 77.7% | 119.2 · 38.2% | 179.6 · 85.2% |
-| df6c35 | 182.0 · 63.6% | 122.9 · 52.1% | 202.7 · 72.8% |
-| df4c35 | 176.8 · 69.4% | 122.9 · 50.3% | 205.1 · 80.4% |
-| df8c35 | 197.4 · 63.3% | 120.0 · 45.8% | 224.8 · 71.0% |
-| df5c35 | 185.4 · 66.9% | 127.2 · 49.4% | 200.7 · 71.8% |
-| df7c35 | 191.8 · 62.6% | 126.0 · 49.4% | 227.1 · 72.4% |
-| df6c50 | 193.1 · 73.0% | 123.3 · 63.2% | 223.2 · 76.5% |
-| df6c20 | 182.9 · 54.0% | 124.3 · 36.4% | 224.6 · 69.4% |
-| df6c35bf | 200.6 · 66.5% | 122.0 · 47.1% | 218.1 · 74.9% |
-| df8c40 | 187.1 · 61.0% | 127.6 · 58.5% | 192.6 · 72.1% |
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mtp3 | MTP 3 | 168.2 · 77.7% | 119.2 · 38.2% | 179.6 · 85.2% | 12 |
+| df6c35 | DFlash2 6 / 0.35 | 182.0 · 63.6% | 122.9 · 52.1% | 202.7 · 72.8% | 627 |
+| df4c35 | DFlash2 4 / 0.35 | 176.8 · 69.4% | 122.9 · 50.3% | 205.1 · 80.4% | 121 |
+| df8c35 | DFlash2 8 / 0.35 | 197.4 · 63.3% | 120.0 · 45.8% | 224.8 · 71.0% | 13 |
+| df5c35 | DFlash2 5 / 0.35 | 185.4 · 66.9% | 127.2 · 49.4% | 200.7 · 71.8% | 2 |
+| df7c35 | DFlash2 7 / 0.35 | 191.8 · 62.6% | 126.0 · 49.4% | 227.1 · 72.4% | 0 |
+| df6c50 | DFlash2 6 / 0.5 | 193.1 · 73.0% | 123.3 · 63.2% | 223.2 · 76.5% | 0 |
+| df6c20 | DFlash2 6 / 0.2 | 182.9 · 54.0% | 124.3 · 36.4% | 224.6 · 69.4% | 0 |
+| df6c35bf | DFlash2 6 / 0.35 BF16 | 200.6 · 66.5% | 122.0 · 47.1% | 218.1 · 74.9% | 0 |
+| df8c40 | DFlash2 8 / 0.4 | 187.1 · 61.0% | 127.6 · 58.5% | 192.6 · 72.1% | 420 |
 
-#### With Volta tuning and further MTP controls
+### Signed DP4A and tiled attention
 
-The `dfv` prefix marks tuned DFlash2 runs. Each `mtp3` label uses the production
-width-3 MTP settings. The DFlash2 kernel changes have no effect on the MTP path.
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mtp3b | MTP 3 | 154.1 · 78.1% | 106.3 · 39.0% | 156.4 · 78.3% | 1,283 |
+| dfv7c35 | DFlash2 7 / 0.35 | 204.2 · 65.6% | 126.3 · 48.2% | 236.3 · 74.4% | 0 |
+| dfv8c35 | DFlash2 8 / 0.35 | 211.9 · 66.8% | 132.1 · 53.4% | 233.9 · 70.4% | 43 |
+| dfv8c50 | DFlash2 8 / 0.5 | 198.2 · 71.7% | 125.3 · 61.0% | 233.4 · 81.0% | 0 |
+| mtp3c | MTP 3 | 166.1 · 77.0% | 122.7 · 41.8% | 172.6 · 82.4% | 0 |
+| dfv7c40 | DFlash2 7 / 0.4 | 194.0 · 66.2% | 127.0 · 53.8% | 224.2 · 75.5% | 82 |
+| dfv8c35bf | DFlash2 8 / 0.35 BF16 | 131.6 · 62.3% | 100.3 · 50.8% | 191.6 · 72.8% | 3,486 |
+| dfv8c40 | DFlash2 8 / 0.4 | 194.9 · 65.2% | 121.8 · 51.4% | 232.1 · 72.7% | 75 |
+| dfv7c50 | DFlash2 7 / 0.5 | 198.3 · 72.6% | 106.3 · 61.8% | 196.1 · 78.3% | 1,242 |
+| dfv7c35bf | DFlash2 7 / 0.35 BF16 | 157.6 · 63.6% | 105.6 · 50.4% | 182.1 · 74.7% | 2,226 |
+| dfv8c35b | DFlash2 8 / 0.35 | 149.4 · 59.5% | 115.5 · 48.6% | 218.3 · 74.7% | 1,370 |
 
-| Run | Code | Story | Think |
-| --- | ---: | ---: | ---: |
-| mtp3b | 154.1 · 78.1% | 106.3 · 39.0% | 156.4 · 78.3% |
-| dfv7c35 | 204.2 · 65.6% | 126.3 · 48.2% | 236.3 · 74.4% |
-| dfv8c35 | 211.9 · 66.8% | 132.1 · 53.4% | 233.9 · 70.4% |
-| dfv8c50 | 198.2 · 71.7% | 125.3 · 61.0% | 233.4 · 81.0% |
-| mtp3c | 166.1 · 77.0% | 122.7 · 41.8% | 172.6 · 82.4% |
-| dfv7c40 | 194.0 · 66.2% | 127.0 · 53.8% | 224.2 · 75.5% |
-| dfv8c35bf | 131.6 · 62.3% | 100.3 · 50.8% | 191.6 · 72.8% |
-| dfv8c40 | 194.9 · 65.2% | 121.8 · 51.4% | 232.1 · 72.7% |
-| dfv7c50 | 198.3 · 72.6% | 106.3 · 61.8% | 196.1 · 78.3% |
+### Final build
+
+| Run | Setting | Code | Story | Think | OS read MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| dfold8c35b | DFlash2 8 / 0.35 | 190.6 · 59.9% | 124.2 · 48.8% | 232.1 · 76.8% | 187 |
+| mtp3d | MTP 3 | 166.2 · 79.5% | 115.8 · 39.1% | 165.1 · 78.8% | 296 |
+| dfv8c35bf2 | DFlash2 8 / 0.35 BF16 | 205.4 · 63.5% | 132.4 · 51.6% | 248.8 · 76.9% | 0 |
