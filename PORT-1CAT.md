@@ -352,3 +352,16 @@ bench.py. All six prompts had the same input IDs and 256 outputs.
 First different output offsets were 59, 48, 40, 21, 33 and 157 (zero-based,
 in client.py order). Reject the combination. No causal claim about
 STRATA_QFUSE when run by itself.
+
+09:55 UTC. The intermediate accepted label (ef09d1f8d, before the
+unsigned fix) matched all 1,536 IDs over six prompts and averaged
+126.83 / 173.41 / 179.86 with 3117.32 / 3221.68 prefill in four passes.
+
+release.bin SHA-256
+58978ac71e1ae60112906e0ba4a96f1eca0aaff15eaef7af6ec0a5446361235e
+is the fresh c23482332 build. stock.sh extracts the instruction words of
+the default 48-entry Q4_K kernels via cuobjdump -sass. cmp matched all
+2,368 gate/up and 1,328 down 64-bit words against base.bin. The new
+opt-in kernels use 121 and 120 registers respectively with no local
+memory or stack. Only sm_70 was built and run. No other GPU, HIP or
+full cross-platform test suite was exercised.
