@@ -29,6 +29,28 @@ The first mixed reference pilot (mixedref) used --expert-cache auto with 3,072 M
 
 The two 10,240-slot reference starts (mixedextra, residentref) repeated the five standard 256-ID answers exactly. The partial-residency pilot differed from full residency at 11, 75, 74, 31 and 30 on code, story, math, data and text. The 10,240-slot log reports 18.29 GiB of expert weights and 4,062 MiB free after loading. The PLE reference uses mixedextra for roleplay. Its initial Python source request was stopped because the tokenizer counted 256,094 tokens. Literal control-token strings in source listings must be tokenized as ordinary user text. Recut the input with special-token parsing off for user content, checked 256,000 IDs, and updated the hit table. The RP hash and the calibration profile did not change.
 
+## Lossless single-slot result
+
+Published $MODELS/unbound14-mixed-pack/strata-v100-unbound14-lossless-262k.json. This uses the merged DFlash2 binary, direct PLE and full int8 KV on device. verifydeploy.py confirmed the tested args, environment and files. Only private configs on loopback 8097 ran. Use ./terminal for the launch layer. As in the previous handoff, the deployment file specifies port 8091 for an operator-controlled switch.
+
+solo matched residentref and mixedextra on 5 × 256 standard IDs and 2 × 256 extended IDs (3,165 and 13,615 input tokens). Both 512-token passes of every story/code input matched residentref, **8,192/8,192**. The first 256 IDs of short 512-token requests also agree with the 256-token checks on the full-residency reference. No early divergence. Additional replay of Job 2's distinct five raw prompt-ID arrays also matches the fresh mixed-gateup 262K server, 1,280/1,280. Comparing that reference itself to the archived 32K dfmixed512.launch.ids.json gives first differences none, none, **190**, none, none in code, story, think, SQL and science order. The archived run used direct engine GEN commands, 32K and RAM PLE. The fresh comparison uses otherwise identical 262K SSD serving conditions for both binaries.
+
+| Input | Story prompt | Story decode, both runs | Mean | Code prompt | Code decode, both runs | Mean |
+|---|---:|---|---:|---:|---|---:|
+| Short | — |108.8 / 136.1|122.45| — |158.3 / 186.5|172.40|
+| 32,768 |3002.55|91.6 / 129.2|110.40|2999.20|156.2 / 197.3|176.75|
+| 131,072 |2812.45|90.4 / 124.3|107.35|2810.65|172.3 / 192.3|182.30|
+| 256,000 |2627.30|90.9 / 120.3|105.60|2626.85|137.4 / 170.8|154.10|
+
+Peak 28,933 MiB used and minimum 3,834 MiB free for both solo and residentref. Rates are tokens/s. Requested prefix reuse was zero. Second-pass decode was consistently faster. Direct PLE retains its bounded row cache across requests, and startup probes were slow (9,111 and 9,901 rows/s).
+
+| Two bench.py passes | Code | Story | Think | 3,274 prompt | 13,324 prompt |
+|---|---:|---:|---:|---:|---:|
+| residentref |156.53|95.43|182.95|2471.45|2920.15|
+| solo |171.03|97.50|185.12|2865.30|2989.75|
+
+These are sampled runs with different warm-up histories. Treat them as launch observations. No kernel gain is inferred. The earlier 191/133/222 result was measured with RAM PLE at 32K.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
