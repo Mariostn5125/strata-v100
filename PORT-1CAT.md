@@ -202,3 +202,8 @@ six prompts (first ID excluded), separate from bench.py.
 |---|---:|---:|---:|---:|---:|---:|
 | W13 |125.10|173.75|179.20|2934.95|3094.95|−0.91%|
 | W2 |131.12|175.85|184.18|2988.35|3083.85|+1.91%|
+| G |128.20|174.75|179.38|2966.05|3090.65|−1.12%|
+
+07:35 UTC. G matched 1,536 IDs but lost on both story and fixed-output
+throughput. Reject G for decode. This is separate from the prompt
+experiment in d27f60f7d.
