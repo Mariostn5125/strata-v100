@@ -143,12 +143,10 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
 /// so an engine that cannot rotate the activations refuses the pack instead of running it wrong.
 #if defined(STRATA_HAVE_Q4S)
 /// v6 = per-expert Q4S (.strata Section 4) slabs (`sk <layer> <expert> <gu_code> <dn_code> <dn_off> <body_bytes> [sxd_off]`),
-/// read only by the builds that compile the Qwen4 .strata route (STRATA_HAVE_Q4S); every other build reads up to v5, as before.
+/// read only by builds with STRATA_HAVE_Q4S.
 #endif
-#if defined(STRATA_HAVE_Q4S)
-inline constexpr int kExpertLayoutVersion = 6;
-#else
-inline constexpr int kExpertLayoutVersion = 5;
-#endif
+/// v7 = independent gate and up type columns for CUDA Qwen4. The reader
+/// separately checks build support for v6 and v7. Neither implies v5 rotation.
+inline constexpr int kExpertLayoutVersion = 7;
 
 }  // namespace strata::kernels::cpu

@@ -477,6 +477,7 @@ def expert_layout(model: Model, src: pathlib.Path):
     if any(int(T[n].shape[1]) != n_expert for n in routers):
         return "the routers disagree on the expert count; a per-layer pruned model cannot be packed"
     layout, lines, offset, n_split = [], [], 0, 0
+    mixed = False
     for b in blocks:
         # `l` is this block's EXPERT ORDINAL - the line's first column, which the engine requires contiguous
         # from 0 - while `b` is its block, which names its tensors. The two are equal for a model where every
@@ -489,8 +490,13 @@ def expert_layout(model: Model, src: pathlib.Path):
         if any(t.expected_bytes() is None or len(t.shape) != 3 or int(t.shape[2]) != n_expert for t in ts):
             return "%s %d: an expert tensor is not [*, *, %d] of whole blocks" % (noun, b, n_expert)
         per = [t.expected_bytes() // n_expert for t in ts]
-        if per[0] != per[1] or ts[0].type_name != ts[1].type_name:
-            return "%s %d: gate and up differ in type" % (noun, b)
+        if tuple(ts[0].shape) != tuple(ts[1].shape):
+            return "%s %d: gate and up differ in shape" % (noun, b)
+        if ts[0].type_id != ts[1].type_id:
+            if (tuple(t.type_id for t in ts) not in ((12, 14, 12), (12, 14, 14), (14, 8, 8))
+                    or tuple(ts[0].shape[:2]) != (2048, 512) or tuple(ts[2].shape[:2]) != (512, 2048)):
+                return "%s %d: gate and up differ in type" % (noun, b)
+            mixed = True
         blob = per[0] + per[1] + per[2]
         nvfp4 = ts[0].type_name == "NVFP4" or ts[2].type_name == "NVFP4"
         if nvfp4:
@@ -515,7 +521,19 @@ def expert_layout(model: Model, src: pathlib.Path):
                                             *[w[0].data_start + w[1].offset for w in ws])
         lines.append(line + ("" if not column else " " + column))
         offset += blob * n_expert
-    if n_split:
+    if mixed:
+        # Keep v3/v4 byte-for-byte for homogeneous gate/up packs. Older
+        # engines must reject v7 before assigning an up stride to any layer.
+        if any(t.type_name == "NVFP4" for *_, ts in layout for t in ts):
+            return "mixed gate/up packs cannot contain NVFP4 scale tails"
+        for l, _, _, _, _, ts in layout:
+            fields = lines[l].split(" ", 2)
+            fields.insert(2, str(ts[1].type_id))
+            lines[l] = " ".join(fields)
+        head = ("# strata native experts v7: layer gate_type up_type d_type offset blob_bytes gate_off up_off down_off "
+                "[shard | gate,up,down] (n_expert %d, total %d; absolute offsets in %s or its sibling shards)\n"
+                % (n_expert, offset, src.name))
+    elif n_split:
         head = ("# strata native experts v4: layer gu_type d_type offset blob_bytes gate_off up_off down_off "
                 "[shard | gate,up,down] (n_expert %d, total %d; absolute offsets in %s, or in the named shard "
                 "beside it - per role where the column is gate,up,down)\n" % (n_expert, offset, src.name))

@@ -51,6 +51,49 @@ def write_gguf(path, tensors, split=None, arch=True):
     writer.close()
 
 
+class MixedLayoutTests(unittest.TestCase):
+    def layout(self, types):
+        from types import SimpleNamespace
+        from gguf_reader import TensorInfo
+        names = {12: "Q4_K", 14: "Q6_K", 8: "Q8_0"}
+        src = Path("original.gguf")
+        header = SimpleNamespace(metadata={}, data_start=4096)
+        model = SimpleNamespace(files=[header], where={})
+        offset = 0
+        for i, triplet in enumerate(types):
+            router = f"blk.{i}.ffn_gate_inp.weight"
+            model.where[router] = (header, SimpleNamespace(shape=(2048, 256)), None, src)
+            for role, ty in zip(("gate", "up", "down"), triplet):
+                name = f"blk.{i}.ffn_{role}_exps.weight"
+                shape = [512, 2048, 256] if role == "down" else [2048, 512, 256]
+                tensor = TensorInfo(name, shape, ty, names[ty], offset)
+                model.where[name] = (header, tensor, None, src)
+                offset += tensor.expected_bytes()
+        return iq_pack.expert_layout(model, src)
+
+    def test_v7_all_roles_and_offsets(self):
+        types = [(12, 12, 12), (12, 14, 14), (12, 14, 12), (14, 8, 8)]
+        _, text, ne, total = self.layout(types)
+        header, *lines = text.splitlines()
+        self.assertIn("v7:", header)
+        self.assertEqual(len(lines), len(types))
+        b = {12: 144 * 4096, 14: 210 * 4096, 8: 34 * 32768}
+        start = 0
+        for i, (line, (g, u, d)) in enumerate(zip(lines, types)):
+            blob = b[g] + b[u] + b[d]
+            off = 4096 + start
+            self.assertEqual(list(map(int, line.split())), [
+                i, g, u, d, start, blob, off, off + ne*b[g], off + ne*(b[g]+b[u])])
+            start += blob*ne
+        self.assertEqual(total, start)
+
+    def test_v3_unchanged_and_unknown_pair_rejected(self):
+        _, text, _, _ = self.layout([(12, 12, 14)])
+        self.assertIn("v3:", text)
+        self.assertEqual(len(text.splitlines()[1].split()), 8)
+        self.assertIn("differ in type", self.layout([(8, 14, 12)]))
+
+
 class CompatibilityTests(unittest.TestCase):
     setUpClass = require_gguf_py(unittest.TestCase)
     def test_bf16_halfway_rounds_to_even(self):

@@ -151,6 +151,9 @@ endif()
 option(STRATA_Q6K_EXPERTS "Build the Q6_K gate/up grouped expert kernels (UD-Q6_K_XL, UD-Q5_K_XL)" ON)
 if(STRATA_Q6K_EXPERTS)
   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_ENABLE_HIP)
+    set_property(SOURCE src/kernels/cpu/expert_layout.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_MIXED_GATE_UP=1)
+  endif()
 endif()
 if(STRATA_ENABLE_CUDA AND STRATA_ENABLE_HIP AND NOT STRATA_HIP_GFX906)
   message(FATAL_ERROR "STRATA_ENABLE_CUDA and STRATA_ENABLE_HIP are separate backends; enable only one")
@@ -986,6 +989,12 @@ elseif(STRATA_BUILD_TESTS)
   # nvfp4_decode_model_test) are built and run here too; the ggml oracle tests (quant_parity and the benches against ggml-cpu) stay native-only
   set(STRATA_QUANT_NO_GGML ON)
   strata_quant_layer()
+endif()
+
+# Real-pack probe, explicitly built and run with a v7 Qwen4 pack directory.
+if(UNIX AND STRATA_ENABLE_CUDA AND STRATA_Q6K_EXPERTS AND STRATA_NATIVE_EXPERTS AND TARGET strata)
+  add_executable(mixed_gateup_parity EXCLUDE_FROM_ALL src/kernels/mixed_gateup_parity.cpp)
+  target_link_libraries(mixed_gateup_parity PRIVATE strata_engine strata_kernels strata_kernels_cpu CUDA::cudart)
 endif()
 
 if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/hit_cpu_order_parity.cu")

@@ -308,3 +308,396 @@ The two untuned runs set `STRATA_DF2_SM70=0` on the same binary.
 | dfold8c35c | untuned DFlash2 8 / 0.35 | 190.1 · 62.0% | 114.7 · 49.4% | 205.0 · 68.9% | 708 |
 | dfv8c35d | DFlash2 8 / 0.35 | 184.1 · 61.1% | 113.2 · 49.4% | 224.7 · 70.8% | 3,734 |
 | mtp3e | MTP 3 | 161.8 · 78.7% | 112.7 · 39.4% | 164.8 · 81.7% | 737 |
+
+## Follow-up on 14 December
+
+The uniform v1.4 pack saves memory but exceeds the 0.01 mean KL reference. The
+original production target gains 7.8% at 32K and 8.0% at 128K on roleplay decode with
+the existing DFlash2 settings. The two measurements use different targets.
+
+### Expert conversion in Unbound v1.4
+
+The original v1.4 GGUF has 41 blocks including MTP. The pack's `trunk40.gguf` also splits
+fused dense tensors, drops the MTP block and changes header fields. To isolate the routed
+experts, the test uses the original GGUF and shared PLE shard in both arms. A private
+llama.cpp loader built against the local `ead0e29` objects takes exactly the 18 Q6_K and
+two Q8_0 replacements from the uniform trunk. It rejects unexpected counts, types or shapes.
+An idle-priority byte comparison confirmed that the other 100 routed tensors are identical
+across all 15,099,494,400 bytes per file. All 120 offsets point to the named tensors in the
+pack index. Both models use CPU placement for `per_layer_token_embd`, FP16 KV, flash attention and the
+same tokenizer. The original llama.cpp tree is read-only throughout.
+
+`terminal/tools/v100_eval` prepares four inputs. Each contributes 1,280 teacher-forced
+next-token distributions after 256 warm-up tokens, 5,120 positions total. Texts are prose,
+original multi-turn roleplay, Python source and worked reasoning. The evaluator stores
+original FP32 logits temporarily and computes full-vocabulary KL(original || uniform) in
+nats with double-precision reductions. A 64-position replay of the original checks drift.
+
+### v1.4 results on the V100 host
+
+The 20 replacements reduce the CUDA model buffer by 1,444 MiB. The mean KL is **0.03582**,
+above the proposed 0.01 cutoff. Perplexity changes by just **+0.01694 (+0.391%)** overall,
+but this average hides shifts in both directions. The original replay matched all 64
+argmaxes with zero KL. Each distribution covers 248,320 logits. The p99 uses inclusive
+linear interpolation. Pooled perplexity exponentiates the mean token loss.
+
+| Input | Positions | Mean KL | p99 KL | Top-1 same | Original PPL | Uniform PPL | Relative change |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Published story | 1,280 | 0.00038 | 0.00541 | 99.92% | 1.01615 | 1.01618 | +0.003% |
+| Station roleplay | 1,280 | 0.11440 | 1.64908 | 85.78% | 34.0671 | 33.6941 | −1.09% |
+| Python | 1,280 | 0.00820 | 0.12377 | 98.05% | 2.0027 | 2.0130 | +0.51% |
+| Reasoning | 1,280 | 0.02030 | 0.20093 | 93.91% | 5.0840 | 5.1945 | +2.17% |
+| **Pooled** | **5,120** | **0.03582** | **0.41471** | **94.41% (4,834)** | **4.33293** | **4.34988** | **+0.391%** |
+
+The story opening is unusually predictable. In the chat, forced user turns and delimiters
+account for 62% of total roleplay KL. Restricting the comparison to assistant text still
+shows substantial disagreement. The larger PPL on the assistant's words also runs counter
+to the apparent improvement across the full chat. This measures sensitivity to the
+conversion on fixed sequences. It does not measure preference or quality of generated replies.
+
+| Roleplay target | Positions | Mean KL | p99 KL | Top-1 same | PPL change |
+|---|---:|---:|---:|---:|---:|
+| Assistant content | 910 | 0.06072 | 0.38285 | 87.03% | +1.72% |
+| User content | 315 | 0.22898 | 3.08957 | 81.90% | −7.53% |
+| Chat delimiters, labels and separators | 55 | 0.34638 | 5.39960 | 87.27% | −8.66% |
+
+The raw paired rows are in `./cfg/follow/comparison.csv`. Use
+`metrics.py comparison.csv` for the table or add `--split-chat ref.bin` before removing
+the temporary reference logits to reproduce the breakdown.
+
+### Check with fresh prose and unmarked dialogue
+
+A second four-way test uses a newly written story, the station scene with the role
+headers and delimiters stripped, a different Python file and the original reasoning
+control. Each has 1,280 positions. The control reproduced every paired CSV row exactly.
+Removing tags changes the conditioning and the token boundaries. The two versions of
+the scene overlap, so the two tests are reported separately.
+
+| Input | Mean KL | p99 KL | Top-1 same | Original PPL | Uniform PPL | Relative change |
+|---|---:|---:|---:|---:|---:|---:|
+| Original swimming-pool story | 0.02663 | 0.20230 | 91.64% | 7.3561 | 7.3825 | +0.36% |
+| Station dialogue without chat tags | 0.03331 | 0.24838 | 90.55% | 10.9410 | 10.8626 | −0.72% |
+| Python writer | 0.00536 | 0.07206 | 98.83% | 1.7614 | 1.7504 | −0.63% |
+| Reasoning repeat | 0.02030 | 0.20093 | 93.91% | 5.0840 | 5.1945 | +2.17% |
+| **Second test** | **0.02140** | **0.19638** | **93.73% (4,799/5,120)** | **5.18136** | **5.19639** | **+0.290%** |
+
+The 0.01 reference is met on both Python excerpts. Fresh prose, unmarked dialogue and
+reasoning all exceed it. This supports a real distribution change even away from chat
+boundaries. The second test is in `follow/supp`. Both 64-position replay checks returned
+zero KL. The 5.09 GB reference file was removed after verifying target IDs, losses and
+argmaxes on 24 rows per run against an independent NumPy computation.
+
+### Which tensors matter?
+
+Four partial overlays use the same original logits and positions. Each row leaves all
+other tensors unchanged. These are diagnostic llama.cpp runs. A partial overlay may
+violate the gate/up matching constraint in Strata. KL contributions do not add linearly.
+
+| Converted to Q4_K | Count | Mean KL | p99 KL | Top-1 same | PPL change |
+|---|---:|---:|---:|---:|---:|
+| Q8_0 only (last block up and down) | 2 | 0.00039 | 0.00458 | 99.36% | −0.13% |
+| Q6_K only | 18 | 0.03544 | 0.40191 | 94.53% | +0.56% |
+| Gate/up only (up in blocks 0–9, gate and up in block 39) | 12 | 0.03194 | 0.43841 | 94.94% | +0.57% |
+| Down only (blocks 0–3, 7, 31, 35, 39) | 8 | 0.03019 | 0.39733 | 95.04% | −0.69% |
+
+Both projection tests exceed 0.01 by themselves. On the assistant content alone, mean
+KL is 0.05688 for gate/up and 0.05343 for down. The former raises assistant PPL by 2.52%,
+the latter lowers it by 4.38%. Neither partial conversion resolves the shift.
+
+Keeping just the two Q8_0 tensors at source precision recovers very little of the
+distribution shift. For reproduction see `terminal/tools/v100_eval/README.md`. The chat
+breakdown can also use `--split-chat quality-ids.json` after deleting the logits.
+
+### Roleplay at 32K and 128K
+
+The long English chats have 32,768 and 131,072 input tokens with 80 and 300 completed
+user/assistant pairs. Their casebook history uses paragraph groups from Arthur Conan Doyle's
+[The Adventures of Sherlock Holmes](https://www.gutenberg.org/ebooks/1661) and
+[The Memoirs of Sherlock Holmes](https://www.gutenberg.org/ebooks/834) as collaborative prose.
+Both end with the same original interactive station mystery. The two histories share
+their final 30,000 prefix tokens. The test compares MTP and DFlash2 on the original
+production Unbound target, keeping this experiment distinct from the v1.4 conversion check.
+
+The long-context runner uses raw `--serve` requests. Its first branch reads the whole prompt
+and checks a 256-token greedy continuation against plain. The next three use matched seeds,
+temperature 0.6, top-p 0.95 and top-k 20. They request 512 tokens each with different final
+clues. The checkpoint leaves 2,048 prompt tokens to reread so the DFlash2 context window
+is populated. Decode speed is generated tokens divided by aggregate decode time, excluding
+prefill. Per-drafter acceptance subtracts suffix counts from engine totals.
+
+The private runner in `./cfg/follow` holds the GPU lock, requires the window
+and an empty process query, and supervises child PIDs throughout each run. Offline checks
+passed for the protocol at both lengths and for analytic KL and self-KL. All routed tensor
+shapes, offsets and tokenizer metadata matched expectations.
+
+### Measured roleplay decode
+
+| Fill | Drafter | Width | Confidence | Prefill s | Accepted / offered | Acceptance | tok/s | vs MTP | Greedy match |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 32K | MTP | 3 | — | 11.1 | 657 / 1,696 | 38.7% | 109.3 | — | 256/256 |
+| 32K | DFlash2 | 8 | 0.35 | 11.2 | 547 / 1,106 | 49.5% | 117.8 | +7.8% | 256/256 |
+| 32K | DFlash2 | 6 | 0.35 | 11.5 | 545 / 1,101 | 49.5% | 118.9 | +8.8% | 256/256 |
+| 32K | DFlash2 | 4 | 0.35 | 13.7 | 550 / 1,088 | 50.6% | 118.8 | +8.7% | 256/256 |
+| 32K | DFlash2 | 8 | 0.20 | 11.5 | 600 / 1,682 | 35.7% | 115.8 | +5.9% | 256/256 |
+| 32K | DFlash2 | 8 | 0.50 | 11.2 | 483 / 769 | 62.8% | 115.6 | +5.7% | 256/256 |
+| 128K | MTP | 3 | — | 47.1 | 657 / 1,738 | 37.8% | 100.3 | — | 256/256 |
+| 128K | DFlash2 | 8 | 0.35 | 59.0 | 540 / 1,078 | 50.1% | 108.5 | +8.2% | 256/256 |
+| 128K | DFlash2 | 6 | 0.35 | 47.1 | 539 / 1,078 | 50.0% | 108.5 | +8.2% | 256/256 |
+| 128K | DFlash2 | 4 | 0.35 | 46.2 | 533 / 1,050 | 50.8% | 108.6 | +8.2% | 256/256 |
+| 128K | DFlash2 | 8 | 0.20 | 47.2 | 594 / 1,690 | 35.1% | 106.3 | +5.9% | 256/256 |
+| 128K | DFlash2 | 8 | 0.50 | 47.7 | 442 / 732 | 60.4% | 103.3 | +3.0% | 256/256 |
+
+### Repeat, token checks and recommendation
+
+The table shows the first run for each setting. A second 128K pair ran in reverse
+order. DFlash2 8 / 0.35 reached 108.26 tok/s and MTP 3 reached 100.48 tok/s (+7.7%).
+Both repeated their original acceptance counts exactly. Pooling both 128K runs by
+decode time gives **108.40 vs 100.40 tok/s (+8.0%)**, with 1,080/2,156 (50.1%) accepted
+by DFlash2 and 1,314/3,476 (37.8%) by MTP.
+
+On the first 128K pair, the engine reported storage reads of 54,530 MB for DFlash2
+and 45,452 MB for MTP during the cold request. On the repeat these fell to 24,230 and
+24,566 MB respectively, with prefill times of 46.40 and 46.29 seconds. The initial
+59-second DFlash2 prefill was not reproduced. These measurements do not establish a
+prefill speedup. A cold prompt can cost much more than the decode time saved on one reply.
+
+All 14 drafted runs including repeats matched their length's plain 256-token greedy
+reference, 3,584/3,584 tokens compared across two prompts. All three sampled branches
+also matched the corresponding MTP token IDs in every DFlash2 run. Each branch generated
+512 tokens and reused 30,720 or 129,024 prompt tokens. Plain decode was 97.6 and 88.4
+tok/s respectively on the greedy branch only. It is excluded from the sampled comparison.
+The private configs, prompt hashes, generated token IDs, logs and `roleplay.metrics.json`
+are under `./cfg/follow`. The decode test uses the same INT8 KV cache,
+8,192-token prefill setting and automatic expert cache for both drafters. The context
+limits are 33,792 and 132,096 to leave room for generation.
+
+**Keep `--spec 8 --draft-conf 0.35` for roleplay.** At 0.35 the width sweep spans
+under 1% at 32K and under 0.1% at 128K. This gives little evidence for a separate
+roleplay preset. Raising confidence to 0.50 improved the fraction accepted, but at
+128K it reduced accepted tokens from 540 to 442 and cost 5.2 tok/s. Lowering it to
+0.20 required 612 extra proposals for 54 extra accepted tokens and also slowed down.
+These are matched branches of one English scene at each length. Other writing styles
+may differ. The production files and the existing short-context winner are unchanged.
+
+## Original v1.4 mixed gate and up on Volta
+
+Branch `mixed-gateup` starts at `dde17083c` with DFlash2. The original first GGUF
+has ten Q4_K gate / Q6_K up layers (0–9) and one Q6_K gate / Q8_0 up layer (39).
+The down projections in 0–3, 7, 31 and 35 are Q6_K and in 39 Q8_0. All other
+routed weights are Q4_K. The earlier uniform build replaced 20 tensors.
+
+`qwen4_split_gguf.py` produced `$MODELS/unbound14-mixed-pack/trunk40.gguf` from
+the original first shard. The 1,021 tensors include the 40-block trunk after 320
+dense splits. `iq_pack.py --compat-bf16` created `pack-trunk40` without a second
+expert copy. The standard loader still rounds 242 dense tensors for compatibility.
+The PLE table stays in the original shared second shard. No routed weight requires
+conversion. All routed experts together occupy 19,633,537,024 bytes.
+
+The v7 index adds an explicit up type between gate and down. Earlier packs retain
+their existing format. The reader validates all three roles and tracks the real up
+span in both mmap and assembled blobs. The CPU fallback uses separate row dots,
+sharing the input quantization when possible. The final block needs both Q8_K
+and Q8_0 activations. The CPU library builds with two idle-priority jobs.
+
+### Original expert integrity
+
+`terminal/tools/v100_eval/check_pack.py` verified the v7 role types, absolute GGUF
+offsets, shapes, cumulative layer offsets, blob sizes and tokenizer metadata. It
+compared all 120 routed tensors against the original first shard in 1 MiB chunks.
+**19,633,537,024 of 19,633,537,024 bytes matched**. The neutral 10,240-pair profile
+was regenerated with `make_profile.py` and matched the uniform pack's profile.
+
+### Mixed kernels and dispatch
+
+The sm_70 Release program builds in `build-v100`. The two new GEMV specializations
+run one launch per grouped gate/up pair. All lanes in a block use the same role,
+with that role's block geometry, row stride and multi-entry reduction. The staged
+prompt kernel handles 32 gate and 32 up rows together. Its 8-entry slices use
+separate warps for the two formats and retain Q4_K minimum corrections and both
+Q6_K subscales. The FP16 prompt fallback interleaves rows with distinct dequantizers.
+Layers with equal types keep their existing dispatch. The v7 code bypasses fused
+paths that expect one type for the concatenated matrix.
+
+Offline tests passed for the packer (38/38) and intake (41 passed, one skipped).
+
+### GPU parity
+
+`build-v100/mixed_gateup_parity` passed on all 11 mixed layers on the V100 host. For
+one real expert per layer, the mixed call produced bit-identical gate and up
+floats to the two independent homogeneous calls. The interleaved FP16 fallback
+matched independent dequantization for every row. The int8 test kept each real
+gate and down matrix, encoding an exactly representable up matrix in the two
+formats. All 37 output rows (one full tile and five remaining entries) matched
+bit for bit. These checks isolate the kernels from cross-engine numerical drift.
+
+### Original-GGUF reference
+
+Both llama.cpp arms load the v1.4 first shard and the shared PLE second shard. The
+second arm replaces all 120 routed tensors with the corresponding tensors in the
+new trunk. The private loader checks type, shape and count. We compared the first
+full FP32 distributions at 69 fixed prefixes (five chat prompts and 16 lengths
+from 32 to 1,024 on each of story, roleplay, Python and reasoning). All 69 ×
+248,320 logits matched byte for byte. Mean, p99 and maximum KL were **zero** and
+top-1 was **69/69**. The first 16 greedy tokens matched on all five chat prompts
+(80/80). This isolates weight preservation with the runtime fixed. The following
+cross-engine test also exercises Strata's forward pass.
+
+### Runtime comparison with llama.cpp
+
+These use the same 69 inputs as the overlay experiment. The direction is
+KL(original llama.cpp || Strata), full vocabulary, natural log. Each row includes
+the dense conversion, different kernels and KV arithmetic as well as any expert
+differences. Results here cannot be attributed to expert conversion alone.
+
+| Strata target and prompt settings | Mean KL | p99 KL | Top-1 same | Greedy prefix lengths out of 16 |
+|---|---:|---:|---:|---|
+| Uniform, INT8 KV and experts | 0.02168 | 0.16318 | 67/69 | 1, 12, 16, 16, 10 |
+| Original mixed, INT8 KV and experts | 0.01426 | 0.17928 | 66/69 | 2, 12, 16, 16, 16 |
+| Original mixed, FP16 KV | 0.01332 | 0.11151 | 67/69 | 2, 12, 16, 16, 10 |
+| Original mixed, FP16 expert prefill | 0.01834 | 0.24536 | 68/69 | 2, 12, 16, 16, 16 |
+
+The five greedy prompts are code, story, reasoning, SQL and science in that order.
+With production precision, all five first tokens match. The mixed runtime diverges
+from llama.cpp on the third code token and the thirteenth story token. The other
+three match through 16. The mean KL on those five initial distributions is 0.00768.
+On the 16 roleplay prefixes it is 0.04552. The 69-prefix cross-engine mean remains
+above 0.01 despite the exact weight-preservation result. Neither FP16 change
+eliminates the gap. This sample differs from the earlier 5,120-position test.
+
+### Fused mixed decode
+
+The mode-8 CUDA kernel stages each group's activations once, then handles the two
+formats in separate warp passes before the existing SwiGLU and Q8_1 epilogue.
+`STRATA_MIXED_FUSED=0` keeps the separate gate/up and epilogue calls. The initial
+separate and fused builds produced identical FP32 first-position logits on all
+69 probes (mean and p99 KL zero) and identical greedy IDs throughout these probes.
+The five 256-token checks below use the plain separate build as the reference.
+
+### Greedy check with DFlash2
+
+With normal launch settings, width 8, confidence 0.35 and fallback disabled, the
+separate mixed build matched all 1,280 undrafted Strata IDs at temperature zero.
+The five prompts in `terminal/tools/dflash2_greedy.py` each generated 256 tokens.
+After excluding suffix lookup, the drafter accepted 133/232 on code, 109/209 on
+story, 200/258 on reasoning, 110/212 on SQL and 130/219 on science. These counts
+are for greedy generation. The throughput test uses sampled text.
+
+The fused build also matched 1,280/1,280 tokens and every accepted/offered count.
+The two runs used the same outputs and the same draft schedule. The fused decode
+rates were 0.9–1.5% higher on these individual runs.
+
+| Greedy prompt | Matched IDs in each build | Separate tok/s | Fused tok/s |
+|---|---:|---:|---:|
+| Code | 256/256 | 156.0 | 158.2 |
+| Story | 256/256 | 133.2 | 135.1 |
+| Reasoning | 256/256 | 246.3 | 248.5 |
+| SQL | 256/256 | 131.7 | 133.4 |
+| Science | 256/256 | 151.2 | 153.5 |
+
+### Mixed and uniform DFlash2 throughput on the V100 host
+
+Each row used a fresh server on localhost port 8098 and `bench.py`.
+Both packs used 32,768 context, INT8 KV, 8,192 prefill, mmap experts, RAM PLE,
+no prefill borrowing, the same neutral profile and the Q4_0-selq4 draft with
+the 40,525-token English head, width 8 and confidence 0.35. After warmup, each
+decode cell gives the mean tok/s of two unseeded requests at temperature 0.6
+and pooled draft acceptance after subtracting suffix lookup. The train problem
+is the benchmark's think case with thinking disabled. The two prefill columns
+give prompt tok/s for 3,274 and 13,324 tokens, respectively. Raw timings are in
+`./work.jsonl`. Configs and logs are in
+`./cfg/mixed/`. Labels ending in `rep` use the final binary.
+
+| Run | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| dfuniform | 193.1 · 714/1160 (61.6%) | 134.8 · 422/838 (50.4%) | 224.5 · 778/1105 (70.4%) | 2,955 | 3,001 |
+| dfmixed | 178.1 · 700/1196 (58.5%) | 126.6 · 409/842 (48.6%) | 228.1 · 798/1067 (74.8%) | 2,851 | 2,990 |
+| dfuniformrep | 192.6 · 711/1083 (65.7%) | 131.4 · 438/872 (50.2%) | 219.8 · 781/1054 (74.1%) | 2,920 | 3,062 |
+| dfmixedrep | 183.5 · 712/1196 (59.5%) | 132.1 · 433/839 (51.6%) | 219.1 · 782/1111 (70.4%) | 2,844 | 2,985 |
+
+Comparing the final binary on the two packs gives **−4.7% code, +0.5% story,
+−0.3% think** and −2.6% / −2.5% prefill. The mean over the six decode requests
+fell 1.7%. All six requests in each run generated 512 tokens. Different sampled
+completions and draft acceptance affect the timing. Two repetitions provide
+little evidence for a sub-percent change. The no-loss target remains unproven,
+particularly on code. VRAM after the benchmark rose from 24,342 to 25,926 MiB.
+Both packs kept all 10,240 experts resident. The final mixed run reported 0.4 MB
+of OS reads during the six decode requests, versus 0.5 MB for uniform.
+
+### MTP controls
+
+The same server test with `--spec 3` used the existing IQ4_NL MTP layer from
+`$MODELS/unbound14-pack/mtp-rt-iq4nl` in both arms. Only these MTP controls
+depend on that auxiliary pack. The trunk differs between the two rows of each
+pair. DFlash2 uses no MTP layer.
+
+| Run | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| mtpuniform | 170.1 · 611/818 (74.7%) | 127.1 · 443/1098 (40.3%) | 175.6 · 586/742 (79.0%) | 2,976 | 3,098 |
+| mtpmixed | 163.2 · 615/810 (75.9%) | 126.2 · 478/1040 (46.0%) | 168.6 · 597/760 (78.6%) | 2,875 | 2,963 |
+| mtpuniformrep | 179.9 · 626/768 (81.5%) | 129.5 · 455/1072 (42.4%) | 182.2 · 625/740 (84.5%) | 2,995 | 3,091 |
+| mtpmixedrep | 167.3 · 613/818 (74.9%) | 127.7 · 456/1064 (42.9%) | 175.9 · 618/756 (81.7%) | 2,883 | 2,966 |
+
+### Direct original-shard reference in Strata
+
+`terminal/tools/v100_eval/direct_index.py` reconstructs a second v7 expert
+index from the original first shard's directory of tensors. With that shard
+mapped directly, the undrafted reference produced the exact same prompt and
+output JSON as the undrafted split trunk. Both DFlash2 builds therefore match
+the original routed-weight reference on **5 × 256/256** IDs. This control keeps
+the same dense conversion, PLE shard and Strata arithmetic throughout.
+
+The original-shard Strata run and the fused split-trunk run also produced
+byte-identical first-position FP32 logits on all 69 inputs. Mean, p99 and
+maximum KL were zero. All 69 top-1 IDs and all 80 chat continuation IDs matched.
+The SHA-256 of both 69 × 248,320 float dumps is
+`a52430d259ccf9a0c82a611a28b204fd2a5b88b03e9f4dc6a14b30daacff2998`.
+These two within-runtime controls isolate the pack's effect. Neither implies
+that switching from llama.cpp to Strata preserves the full distribution.
+
+### Tuned launch and repeated throughput
+
+**Use `./cfg/mixed/best.json` for the original v1.4 routed
+weights on the V100 host.** This is the tested `dfmixed512.json` with its own log.
+It enables `STRATA_GU_NT512=1` for 16 warps per block on supported projections.
+The program default stays at 256 on Volta. DFlash2 stays at width 8 and
+confidence 0.35. This config serves on loopback port 8098 and leaves the
+production service unchanged.
+
+With 512 threads, all five greedy outputs again matched the direct original
+reference, **1,280/1,280 IDs**, with unchanged accepted/offered counts.
+The respective rates for code, story, reasoning, SQL and science were
+160.3, 136.6, 253.5, 135.3 and 155.7 tok/s. All five were 1.1–2.0% faster
+than fused 256 on the same tokens.
+
+For sampled speed, the table pools two server starts and four completions per
+workload for each setting. The default rows include the final binary's `rep`
+runs above plus the `256b` runs. The 512-thread runs used mixed, uniform,
+uniform, mixed order (labels ending in `512` and `512b`). Each cell gives
+mean generated tok/s and accepted / offered draft tokens excluding suffix
+lookup. Prompt columns average the two prefill calls at each length.
+
+| DFlash2 target and threads | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| Uniform 256 | 192.1 · 1424/2251 (63.3%) | 131.4 · 846/1705 (49.6%) | 224.5 · 1564/2129 (73.5%) | 2,942 | 3,071 |
+| Mixed 256 | 180.2 · 1388/2367 (58.6%) | 131.9 · 858/1676 (51.2%) | 223.9 · 1565/2137 (73.2%) | 2,828 | 2,988 |
+| Uniform 512 | 196.1 · 1429/2328 (61.4%) | 137.9 · 855/1654 (51.7%) | 224.3 · 1532/2187 (70.1%) | 2,956 | 3,096 |
+| **Mixed 512** | **191.2** · 1428/2330 (61.3%) | **133.2** · 838/1686 (49.7%) | **222.2** · 1541/2134 (72.2%) | 2,847 | 2,984 |
+
+Relative to the default uniform build, mixed 512 changed code by −0.4%, story
+by +1.3% and think by −1.1%, averaging **−0.27%** across all 12 decode calls.
+When **both packs use 512 threads**, mixed trails uniform by 2.5%, 3.5% and
+1.0%, averaging **−2.12%**. The prefill penalty is 3.7% and 3.6% respectively.
+The original experts require 8.36% more bytes than the uniform version.
+The measured penalty is small, but a speed-neutral conversion cannot be claimed.
+
+Against the mixed MTP control on the final binary (`mtpmixedrep`, default 256
+threads), the chosen DFlash2 config gained **14.3% code, 4.3% story and 26.3%
+think**. These compare launch choices including the thread setting. Differences
+of a few percent can reflect sampling noise. The unseeded runs use different
+texts and acceptance rates, and only the greedy test fixes the generated IDs.
+
+The branch patch `./mixed-gateup.patch` applies on top of
+`dflash-sm70` at `dde17083c`. The two patches are incremental. Checksums of
+the temporary probe dumps, per-prefix metrics, greedy IDs and server logs
+remain in the private config directory. The raw logits were removed after
+verification.

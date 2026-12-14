@@ -54,8 +54,25 @@ struct NativeExpertLayout {
     bool gu_nib = false;                // STRATA_EXPERT_NIBBLE: gate/up as 4-bit codes (strata/core/expert_nibble.hpp's
                                         // slot); set only by native_expert_layout_nib
     const float* d_signs = nullptr;
+    int up_type = -1;                   // v7 override, otherwise use gu_type
+    int up_row = 0;
 };
 NativeExpertLayout native_expert_layout(int gu_type, int d_type, int64_t n_embd, int64_t n_ff);
+// Build from the checked host layout. The scalar constructor keeps its
+// existing ABI for MTP and for homogeneous pack callers.
+template<class Format>
+inline NativeExpertLayout native_expert_layout(const Format& f) {
+    auto L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+    if (f.mixed()) {
+        L.up_type = f.up_type;
+        L.up_row = (int) f.up_row;
+        L.down_off = L.up_off + f.n_ff * f.up_row;
+        L.bytes = L.down_off + f.n_embd * L.d_row;
+    }
+    return L;
+}
+void iq_dequant_gu_mixed_f16(int gate_type, int up_type, const void* gate, const void* up,
+                             int64_t n_ff, int64_t n_embd, uint16_t* dst, void* stream);
 /// STRATA_EXPERT_NIBBLE: a converted VRAM slot - gate/up as 4-bit codes, scales and d (expert_nibble.hpp's layout:
 /// up_off = the up rows' codes, down_off = kGuBytes, bytes = the slot), the GGUF down rows after them.  IQ2_S /
 /// IQ3_XXS / IQ3_S at n_embd 2560, n_ff 640 only, and only in a build with the kernels (`native_expert_nib_supported`).

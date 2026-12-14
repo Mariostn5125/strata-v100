@@ -3399,6 +3399,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 !loop_on &&
 #endif
                 strata::kernels::native_expert_sh9_enabled() &&
+                !lay_sh9.fmt[(size_t) l].mixed() &&
                 strata::kernels::native_expert_sh9_supported(lay_sh9.fmt[(size_t) l].gu_type, lay_sh9.fmt[(size_t) l].d_type, N, g.n_ff)) {
                 const WeightRef *tsg = v.get("ffn_gate_shexp.weight"), *tsu = v.get("ffn_up_shexp.weight"),
                                 *tsd = v.get("ffn_down_shexp.weight"), *tsgi = v.get("ffn_gate_inp_shexp.weight");
@@ -3753,10 +3754,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if STRATA_EXPERT_NIBBLE_BUILT
                     NativeExpertLayout L = vram && strata::core::nibble::layer(l).on
                                                ? native_expert_layout_nib(f.gu_type, f.d_type, f.n_embd, f.n_ff)
-                                               : native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                                               : native_expert_layout(f);
 #else
                     (void) vram;
-                    NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                    NativeExpertLayout L = native_expert_layout(f);
 #endif
                     if (f.had_d) { L.had_block = f.had_block; L.d_signs = had_sh_; }   // APR: h is rotated in there
                     native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
@@ -3768,10 +3769,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if STRATA_EXPERT_NIBBLE_BUILT
                 NativeExpertLayout L = vram && strata::core::nibble::layer(l).on
                                            ? native_expert_layout_nib(f.gu_type, f.d_type, f.n_embd, f.n_ff)
-                                           : native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                                           : native_expert_layout(f);
 #else
                 (void) vram;
-                NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                NativeExpertLayout L = native_expert_layout(f);
 #endif
                 if (f.had_d) { L.had_block = f.had_block; L.d_signs = had_sh_; }   // APR: h is rotated in there
                 native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
@@ -3791,7 +3792,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 bool sh9_ran = false;
                 if (lay.native) {
                     const auto& f = lay.fmt[(size_t) l];
-                    NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                    NativeExpertLayout L = native_expert_layout(f);
                     sh9_ran = native_expert_grouped_sh9(L, p_ptr, p_start, p_counts, p_dst, p_tok, cap, cap,
                                                         nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, parts_out,
                                                         sh9_[grp].gate, sh9_[grp].up, sh9_[grp].down,

@@ -1874,7 +1874,8 @@ void ExpertPool::prefetch_task(int j) {
         const uint8_t* b = q.blob(picks[p]);
         if (b == nullptr) continue;
         if (!touch(b + (size_t) g0 * f.gu_row, (size_t) (g1 - g0) * f.gu_row)) break;
-        if (!touch(b + f.up_off + (size_t) g0 * f.gu_row, (size_t) (g1 - g0) * f.gu_row)) break;
+        const size_t up_row = f.mixed() ? f.up_row : f.gu_row;
+        if (!touch(b + f.up_off + (size_t) g0 * up_row, (size_t) (g1 - g0) * up_row)) break;
         if (!touch(b + f.down_off + (size_t) d0 * f.d_row, (size_t) (d1 - d0) * f.d_row)) break;
     }
     pf_sink_.fetch_add(acc & 1, std::memory_order_relaxed);
