@@ -329,6 +329,38 @@ original multi-turn roleplay, Python source and worked reasoning. The evaluator 
 original FP32 logits temporarily and computes full-vocabulary KL(original || uniform) in
 nats with double-precision reductions. A 64-position replay of the original checks drift.
 
+### v1.4 results on the V100 host
+
+The 20 replacements reduce the CUDA model buffer by 1,444 MiB. The mean KL is **0.03582**,
+above the proposed 0.01 cutoff. Perplexity changes by just **+0.01694 (+0.391%)** overall,
+but this average hides shifts in both directions. The original replay matched all 64
+argmaxes with zero KL. Each distribution covers 248,320 logits. The p99 uses inclusive
+linear interpolation. Pooled perplexity exponentiates the mean token loss.
+
+| Input | Positions | Mean KL | p99 KL | Top-1 same | Original PPL | Uniform PPL | Relative change |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Published story | 1,280 | 0.00038 | 0.00541 | 99.92% | 1.01615 | 1.01618 | +0.003% |
+| Station roleplay | 1,280 | 0.11440 | 1.64908 | 85.78% | 34.0671 | 33.6941 | −1.09% |
+| Python | 1,280 | 0.00820 | 0.12377 | 98.05% | 2.0027 | 2.0130 | +0.51% |
+| Reasoning | 1,280 | 0.02030 | 0.20093 | 93.91% | 5.0840 | 5.1945 | +2.17% |
+| **Pooled** | **5,120** | **0.03582** | **0.41471** | **94.41% (4,834)** | **4.33293** | **4.34988** | **+0.391%** |
+
+The story opening is unusually predictable. In the chat, forced user turns and delimiters
+account for 62% of total roleplay KL. Restricting the comparison to assistant text still
+shows substantial disagreement. The larger PPL on the assistant's words also runs counter
+to the apparent improvement across the full chat. This measures sensitivity to the
+conversion on fixed sequences. It does not measure preference or quality of generated replies.
+
+| Roleplay target | Positions | Mean KL | p99 KL | Top-1 same | PPL change |
+|---|---:|---:|---:|---:|---:|
+| Assistant content | 910 | 0.06072 | 0.38285 | 87.03% | +1.72% |
+| User content | 315 | 0.22898 | 3.08957 | 81.90% | −7.53% |
+| Chat delimiters, labels and separators | 55 | 0.34638 | 5.39960 | 87.27% | −8.66% |
+
+The raw paired rows are in `./cfg/follow/comparison.csv`. Use
+`metrics.py comparison.csv` for the table or add `--split-chat ref.bin` before removing
+the temporary reference logits to reproduce the breakdown.
+
 ### Roleplay at 32K and 128K
 
 The long English chats have 32,768 and 131,072 input tokens with 80 and 300 completed

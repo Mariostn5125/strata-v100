@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import statistics
+import struct
 
 
 def quality(path):
@@ -22,6 +23,10 @@ def quality(path):
             raise ValueError(f"{name} has missing or unordered rows")
     if not control:
         groups["pooled"] = [r for g in groups.values() for r in g]
+    return summarize(groups)
+
+
+def summarize(groups):
     result = {}
     for name, rows in groups.items():
         kls = [float(r["kl"]) for r in rows]
@@ -35,6 +40,36 @@ def quality(path):
                             max_kl=max(kls), same=same, agreement=same / len(rows),
                             ppl_original=p, ppl_uniform=q, delta=q-p, relative=q/p-1)
     return result
+
+
+def split_chat(path, scratch):
+    """Classify by the teacher-forced target, excluding Qwen role markers."""
+    with scratch.open("rb") as f:
+        ids = {}
+        for name in ("story", "rp", "code", "reasoning"):
+            ids[name + ".txt"] = struct.unpack("<1537i", f.read(1537 * 4))
+            f.seek(1280 * 248320 * 4, 1)
+    groups = defaultdict(list)
+    roles = {846: "user", 74455: "assistant"}
+    tags = {}
+    turn = None
+    for i, token in enumerate(ids["rp.txt"]):
+        if token == 248045:
+            turn = i
+        elif token == 248046:
+            turn = None
+        elif turn is not None and i >= turn + 3:
+            tags[i] = roles[ids["rp.txt"][turn+1]]
+    if not tags:
+        raise ValueError("No Qwen chat turns found")
+    with path.open() as f:
+        for row in csv.DictReader(f):
+            pos = int(row["pos"])
+            if ids[row["text"]][pos] != int(row["target"]):
+                raise ValueError("mismatched target")
+            if row["text"] == "rp.txt":
+                groups[tags.get(pos, "markup")].append(row)
+    return summarize(groups)
 
 
 def rp(paths):
@@ -81,9 +116,11 @@ def rp(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
+    parser.add_argument("--split-chat", type=Path, help="reference binary from compare base")
     args = parser.parse_args()
     if args.files[0].suffix == ".csv":
-        result = {p.stem: quality(p) for p in args.files}
+        result = {p.stem: split_chat(p, args.split_chat) if args.split_chat else quality(p)
+                  for p in args.files}
     else:
         result = rp(args.files)
     print(json.dumps(result, indent=2, allow_nan=False))

@@ -15,7 +15,7 @@ def insert_once(text, anchor, before):
     return text.replace(anchor, before + anchor)
 
 
-def loader(text):
+def loader(text, keep=None):
     text = insert_once(text, '        size_t n_skipped = 0;', '''
         // The extra file is Strata's reformatted trunk. Take only the 20
         // requantized expert tensors. Retain the original metadata and all
@@ -43,6 +43,10 @@ def loader(text):
                     allow_override_tensor = true;
                 }
 ''')
+    if keep:
+        key = f'++n_{keep}; break;'
+        assert text.count(key) == 1
+        text = text.replace(key, f'++n_{keep}; continue;')
     return insert_once(text, '        if (n_skipped > 0) {', '''
         if (compare_uniform && (n_experts != 120 || n_q6 != 18 || n_q8 != 2)) {
             throw std::runtime_error("expected 18 Q6_K and 2 Q8_0 replacements among 120 tensors");
@@ -54,6 +58,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('llama', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--keep', choices=['q6', 'q8'],
+                        help='leave one source type unchanged for a sensitivity test')
     args = parser.parse_args()
     base = args.llama.resolve()
     build = base / 'build'
@@ -61,7 +67,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     src = base / 'src/llama-model-loader.cpp'
     rewritten = out / src.name
-    rewritten.write_text(loader(src.read_text()))
+    rewritten.write_text(loader(src.read_text(), args.keep))
     commands = sp.check_output(['ninja', '-C', build, '-t', 'commands', 'llama'], text=True).splitlines()
     compile_cmd = shlex.split(next(cmd for cmd in commands if cmd.endswith(' -c ' + str(src))))
     flags = [x for x in compile_cmd if x.startswith(('-D', '-I', '-std='))]
