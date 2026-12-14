@@ -151,102 +151,51 @@ Both engine binaries linked with the optimized kernels.
 
 ## GPU validation
 
-### df6c35 greedy comparison (pass)
+### Greedy output
 
-| Prompt | Identical prefix | Accepted / offered |
-| --- | ---: | ---: |
-| code | 256/256 | 141/228 |
-| story | 256/256 | 104/210 |
-| think | 256/256 | 193/238 |
-| sql | 256/256 | 111/206 |
-| science | 256/256 | 128/217 |
+The first runs at widths 6, 7 and 8 with confidence 0.35 each matched all 1,280 undrafted IDs.
+The table shows the integrated width-8 run at 0.35 (`dfcheck`) with lookup disabled.
 
-### df6profile greedy comparison (pass)
+| Prompt | Identical tokens | Accepted / offered | Acceptance |
+| --- | ---: | ---: | ---: |
+| code | 256/256 | 144/232 | 62.1% |
+| story | 256/256 | 106/208 | 51.0% |
+| think | 256/256 | 202/254 | 79.5% |
+| sql | 256/256 | 111/205 | 54.1% |
+| science | 256/256 | 128/218 | 58.7% |
 
-| Prompt | Identical prefix | Accepted / offered |
-| --- | ---: | ---: |
-| code | 256/256 | 141/228 |
-| story | 256/256 | 104/210 |
-| think | 256/256 | 193/238 |
-| sql | 256/256 | 111/206 |
-| science | 256/256 | 128/217 |
+### Sampled decode
 
-### df7c35 greedy comparison (pass)
+Each cell shows mean decode tok/s and drafter acceptance. Acceptance pools accepted and
+offered drafts across both calls after subtracting the engine’s suffix lookup counters.
+The benchmark requests no prompt cache. Engine logs show partial prompt reuse on repeats.
+Each label is a fresh server. Sampling, completion lengths and clock variation can move
+these measurements, especially on the train problem. Small differences are inconclusive.
 
-| Prompt | Identical prefix | Accepted / offered |
-| --- | ---: | ---: |
-| code | 256/256 | 143/228 |
-| story | 256/256 | 106/206 |
-| think | 256/256 | 199/248 |
-| sql | 256/256 | 111/208 |
-| science | 256/256 | 128/218 |
-
-### df8base greedy comparison (pass)
-
-| Prompt | Identical prefix | Accepted / offered |
-| --- | ---: | ---: |
-| code | 256/256 | 144/232 |
-| story | 256/256 | 106/208 |
-| think | 256/256 | 202/254 |
-| sql | 256/256 | 111/205 |
-| science | 256/256 | 128/218 |
-
-## Sampled decode on the V100 host
-
-Each cell gives mean decode tok/s, then accepted / offered across both calls and the pooled acceptance rate. Includes suffix lookup. The JSONL retains both repeats and the separate prefill tests.
+#### Before kernel tuning
 
 | Run | Code | Story | Think |
 | --- | ---: | ---: | ---: |
-| mtp3 | 168.2 · 623/806 (77.3%) | 119.2 · 450/1151 (39.1%) | 179.6 · 650/764 (85.1%) |
-| df6c35 | 182.0 · 693/1093 (63.4%) | 122.9 · 438/835 (52.5%) | 202.7 · 731/1012 (72.2%) |
-| df4c35 | 176.8 · 629/911 (69.0%) | 122.9 · 391/774 (50.5%) | 205.1 · 693/867 (79.9%) |
-| df8c35 | 197.4 · 714/1132 (63.1%) | 120.0 · 381/832 (45.8%) | 224.8 · 762/1080 (70.6%) |
-| df5c35 | 185.4 · 664/998 (66.5%) | 127.2 · 414/819 (50.5%) | 200.7 · 701/995 (70.5%) |
-| df7c35 | 191.8 · 697/1121 (62.2%) | 126.0 · 409/813 (50.3%) | 227.1 · 763/1059 (72.0%) |
-| df6c50 | 193.1 · 674/937 (71.9%) | 123.3 · 362/571 (63.4%) | 223.2 · 741/966 (76.7%) |
-| df6c20 | 182.9 · 691/1288 (53.6%) | 124.3 · 449/1218 (36.9%) | 224.6 · 759/1098 (69.1%) |
-| df6c35bf | 200.6 · 710/1075 (66.0%) | 122.0 · 388/813 (47.7%) | 218.1 · 734/987 (74.4%) |
+| mtp3 | 168.2 · 77.7% | 119.2 · 38.2% | 179.6 · 85.2% |
+| df6c35 | 182.0 · 63.6% | 122.9 · 52.1% | 202.7 · 72.8% |
+| df4c35 | 176.8 · 69.4% | 122.9 · 50.3% | 205.1 · 80.4% |
+| df8c35 | 197.4 · 63.3% | 120.0 · 45.8% | 224.8 · 71.0% |
+| df5c35 | 185.4 · 66.9% | 127.2 · 49.4% | 200.7 · 71.8% |
+| df7c35 | 191.8 · 62.6% | 126.0 · 49.4% | 227.1 · 72.4% |
+| df6c50 | 193.1 · 73.0% | 123.3 · 63.2% | 223.2 · 76.5% |
+| df6c20 | 182.9 · 54.0% | 124.3 · 36.4% | 224.6 · 69.4% |
+| df6c35bf | 200.6 · 66.5% | 122.0 · 47.1% | 218.1 · 74.9% |
+| df8c40 | 187.1 · 61.0% | 127.6 · 58.5% | 192.6 · 72.1% |
 
-## Drafter acceptance excluding suffix lookup
+#### With Volta tuning and further MTP controls
 
-Subtracting the engine’s suffix counters from each request isolates the named drafter. Repeats show the spread in sampled decode speed.
+The `dfv` prefix marks tuned DFlash2 runs. Each `mtp3` label uses the production
+width-3 MTP settings. The DFlash2 kernel changes have no effect on the MTP path.
 
-| Run | Workload | tok/s by repeat | Output IDs | Accepted / offered | Acceptance |
-| --- | --- | ---: | ---: | ---: | ---: |
-| mtp3 | code | 166.0, 170.5 | 1024 | 606/780 | 77.7% |
-| mtp3 | story | 116.7, 121.6 | 1024 | 432/1130 | 38.2% |
-| mtp3 | think | 182.6, 176.5 | 1024 | 600/704 | 85.2% |
-| df6c35 | code | 195.7, 168.3 | 1024 | 684/1076 | 63.6% |
-| df6c35 | story | 122.8, 123.0 | 1024 | 425/816 | 52.1% |
-| df6c35 | think | 208.0, 197.4 | 1024 | 725/996 | 72.8% |
-| df4c35 | code | 173.0, 180.7 | 1024 | 625/901 | 69.4% |
-| df4c35 | story | 124.8, 121.0 | 1024 | 377/749 | 50.3% |
-| df4c35 | think | 203.6, 206.6 | 1024 | 686/853 | 80.4% |
-| df8c35 | code | 194.9, 200.0 | 1024 | 713/1127 | 63.3% |
-| df8c35 | story | 121.3, 118.7 | 1024 | 373/815 | 45.8% |
-| df8c35 | think | 215.6, 234.0 | 1024 | 758/1068 | 71.0% |
-| df5c35 | code | 181.1, 189.8 | 1024 | 657/982 | 66.9% |
-| df5c35 | story | 129.9, 124.4 | 1024 | 394/798 | 49.4% |
-| df5c35 | think | 203.0, 198.4 | 1024 | 693/965 | 71.8% |
-| df7c35 | code | 195.5, 188.2 | 1024 | 688/1099 | 62.6% |
-| df7c35 | story | 126.0, 126.0 | 1024 | 395/799 | 49.4% |
-| df7c35 | think | 225.3, 228.8 | 1024 | 762/1052 | 72.4% |
-| df6c50 | code | 202.2, 184.1 | 1024 | 658/901 | 73.0% |
-| df6c50 | story | 120.7, 125.9 | 1024 | 350/554 | 63.2% |
-| df6c50 | think | 230.0, 216.5 | 1024 | 724/946 | 76.5% |
-| df6c20 | code | 181.8, 183.9 | 1024 | 688/1275 | 54.0% |
-| df6c20 | story | 124.8, 123.9 | 1024 | 439/1205 | 36.4% |
-| df6c20 | think | 221.7, 227.4 | 1024 | 758/1093 | 69.4% |
-| df6c35bf | code | 197.0, 204.1 | 1024 | 708/1065 | 66.5% |
-| df6c35bf | story | 123.3, 120.7 | 1024 | 376/799 | 47.1% |
-| df6c35bf | think | 221.1, 215.1 | 1024 | 729/973 | 74.9% |
-
-## Comparison to MTP
-
-- Code peaked at 200.6 tok/s with df6c35bf versus 168.2 for MTP (+19.2%).
-- Story peaked at 127.2 tok/s with df5c35 versus 119.2 for MTP (+6.7%).
-- Think peaked at 227.1 tok/s with df7c35 versus 179.6 for MTP (+26.5%).
-
-These are short sampled runs. Small differences may reflect sampling noise.
-
-The private launch file \`./cfg/best.json\` uses df7c35, the highest mean percentage change across the three workloads among DFlash2 runs. Its greedy comparison passed.
+| Run | Code | Story | Think |
+| --- | ---: | ---: | ---: |
+| mtp3b | 154.1 · 78.1% | 106.3 · 39.0% | 156.4 · 78.3% |
+| dfv7c35 | 204.2 · 65.6% | 126.3 · 48.2% | 236.3 · 74.4% |
+| dfv8c35 | 211.9 · 66.8% | 132.1 · 53.4% | 233.9 · 70.4% |
+| dfv8c50 | 198.2 · 71.7% | 125.3 · 61.0% | 233.4 · 81.0% |
+| mtp3c | 166.1 · 77.0% | 122.7 · 41.8% | 172.6 · 82.4% |
