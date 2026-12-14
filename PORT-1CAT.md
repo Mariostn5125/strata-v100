@@ -75,3 +75,11 @@ f90c3fdbc (Q), 92f79a2d0 (G), f0913b499 (R), 53f7cf28a (W13 and W2
 independently switched) and 05a0598c7 (P). These are experimental commits
 for one build. The launch copies q8, gdn, route, w13, w2 and prompt each
 activate one experiment. No 1Cat code was copied. The 06:44 poll was closed.
+
+06:51 UTC. trial.bin linked, SHA-256
+fea746920600bedf613adc44d005c1c8e4da199fb0f49e4c343d837e0b7179da.
+Offline cuobjdump -res-usage in resources.txt gives these registers per
+thread. Q with four columns uses 40 / 72 (K=2048 / 4096), G 95 for each
+variant, R 24, W13 128, W2 70 and P 118 / 116 (gate-up / down). All these
+instances have zero stack and local bytes. This checks code generation only.
+The GPU grant was still closed at 06:49:43. No throughput or parity result yet.
