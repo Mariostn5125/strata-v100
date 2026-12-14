@@ -1,12 +1,60 @@
 # Qwen4-35B-A3B on the V100 host · 1Cat technique trials
 
-## Final result · 2026-12-14 10:00 UTC
+## D and E result · 2026-12-14
 
-**Keep the grouped Q4_K prompt change only.** No decode candidate
+**Keep adaptive MTP with confidence-based stopping for the RP config.**
+Use ./cfg/best.json on the V100 host. This runs stopping.bin,
+STRATA_V70_PREFILL=1, STRATA_V70_ROLL=1 and --spec 6, with the original
+suffix defaults. The opt-in path applies to single-GPU, serial sm_70
+MTP serving. The engine defaults remain unchanged. release.json and
+release.bin reproduce the d4806a67e fixed --spec 3 control.
+
+| Decode, tokens/s | Fixed 3 | Adaptive 1–5 drafts | Change |
+|---|---:|---:|---:|
+| Story, sampled |129.47|132.86|+2.62%|
+| Code, sampled |178.19|181.79|+2.02%|
+| Think, sampled |180.34|187.22|**+3.81%**|
+| Story, greedy |129.96|134.84|**+3.75%**|
+| Code, greedy |175.59|183.97|**+4.77%**|
+| Train problem, greedy |178.65|184.35|**+3.19%**|
+| Harbor (tide) |128.05|130.02|+1.54%|
+| Inn |118.85|122.82|**+3.34%**|
+| Railway (watch) |115.13|119.67|**+3.94%**|
+| Three free-dialogue chats |120.44|124.02|+2.98%|
+| Station call and response |120.50|127.67|**+5.96%**|
+| All four long chats |120.45|124.92|**+3.71%**|
+
+Eight bench.py passes per arm, two 512-token sampled runs per case per
+pass. Fixed labels ref3, e_ref, e_repeat. Adaptive labels d_stop, d_stop2.
+All passes included. Greedy short rates use 255 IDs after the first per
+request. The long chats are synthetic because rp_real was unavailable.
+Each uses 32,504 input and 256 output tokens, the largest that fit
+the 32,768 config with the server margin. Rates are harmonic means,
+giving each scenario equal weight. Each adaptive chat ran four times,
+fixed ran six times except call (four). See the matched comparison below.
+
+Both adaptive starts matched 8d87588f9 on **8,192/8,192 greedy output
+IDs** and all corresponding inputs. Each start covered five short
+requests, the 14,481-token manifest, four long chats twice each and
+the train prompt twice (11 distinct inputs). This tests exact greedy
+output. Sampled speed runs do not establish token equality. Sampled
+story and code gains stayed within noise, as did free dialogue alone.
+The combined long-chat and think gains cleared 3% on each start.
+Prefill was stable at 3080.41 → 3090.00 (3,274) and 3232.07 → 3233.50
+(13,324). Reported end-of-pass VRAM increased 36 MiB to 24,508 MiB.
+
+Across adaptive requests with more than 20 draft rounds, actual lengths
+1–5 occurred 3,533 / 5,367 / 2,672 / 1,573 / 342 times. The policy spends
+fewer drafts on prose and uses longer runs on predictable continuations.
+No extra lookup switch beat noise in the fixed comparison. See the
+follow-up sections below for the two profiles, rejected ports and trials.
+
+## Initial port at d4806a67e · 2026-12-14 10:00 UTC
+
+**The initial port kept only the grouped Q4_K prompt change.** No kernel candidate
 beat roughly 3% noise on story while preserving the greedy IDs.
-The patch leaves the original decode implementation and all defaults
-in place. On the V100 host, ./cfg/best.json is an exact copy
-of release.json. It runs release.bin on loopback port 8099 with the
+That revision left the original decode implementation and defaults
+in place. On the V100 host, ./cfg/release.json runs release.bin on loopback port 8099 with the
 original v1.4 RAM settings plus STRATA_V70_PREFILL=1.
 
 | bench.py mean, tokens/s | 8d87588f9 (base3) | release | Change |
@@ -44,7 +92,7 @@ Other types and unsupported launch layouts use the original path.
 
 The source is on port-1cat. The patch is relative to 8d87588f9.
 The build script and run artifacts are under ./cfg.
-Use the private base.json and best.json to avoid changes to the shared
+Use the private base3.json and release.json to avoid changes to the shared
 launch file. Set the shared request marker and wait for the grant
 before rerunning. Use fresh labels. run.sh takes the exclusive lock,
 checks the grant and compute list and tears down its own server by PID.
@@ -53,11 +101,11 @@ checks the grant and compute list and tears down its own server by PID.
 cd ./cfg
 python3 compare.py base3 release
 ./run.sh repeat_base base3 exact 4
-./run.sh repeat_port best exact 5
+./run.sh repeat_port release exact 5
 ```
 
 Raw bench.py passes are in results.jsonl.
-The retained source is c23482332 with subsequent report commits.
+The initial retained source is c23482332 with subsequent report commits.
 The trace section and experiment log below record all trial decisions.
 
 ## Baseline and acceptance
@@ -671,3 +719,47 @@ extending when the previous probability is below 0.55. Feed the actual
 draft count back to the verifier. An explicit --spec-min-p continues to
 apply its own filter. The selected config leaves it unset. No change to
 lookup limits, sampling, target logits or graph capture code.
+
+### D · Selected build profile, 11:17 UTC
+
+Nsight Systems strace70 on stopping.bin matched both original trace
+requests, 96 story and 12 prompt output IDs. After the first story ID,
+95 tokens took 736.28 ms under tracing. All 51,735 kernels had graph
+node IDs. There were 46 verifier rounds (17 × 2, 20 × 3, 5 × 4, 4 × 6).
+Use the same effective GB/s method and 80 µs cutoff as follow-up 0.
+The min–max range reflects unknown expert overlap, and the attention
+entry counts Q only. These estimates do not measure physical HBM traffic.
+
+| Adaptive kernel family | µs/output ID | GB/s | % of 900 |
+|---|---:|---:|---:|
+| q8_v70_kernel dense |1100.6|549.69|61.08|
+| native_gu_fused_kernel |753.4|242.62–727.85|26.96–80.87|
+| gr_up_q8_kernel |744.8|115.89|12.88|
+| gr_down_q8_kernel |599.9|143.89|15.99|
+| native_small_mmvq_kernel head |532.0|812.61|90.29|
+| native_down_lds_kernel |526.8|173.48–520.43|19.28–57.83|
+| native_mmvq_multi_kernel shared |333.0|196.42|21.82|
+| q8_v70_kernel head |306.3|817.05|90.78|
+| route_and_plan |243.1|0.26|0.03|
+| native_mmvq_multi_kernel other |191.0|367.57|40.84|
+| gdn_step_norm_multi_kernel |181.8|167.52|18.61|
+| native_quantize_q8_1_kernel |168.1|15.46|1.72|
+| attn_chunk_kernel_pre75 |144.9|1.73|0.19|
+| bf16_f32_mmvf_multi_aux_cta_kernel |132.8|153.49|17.05|
+| gdn_ab_multi_kernel |128.5|29.63|3.29|
+| native_small_mmvq_kernel other |98.1|507.13|56.35|
+| combine |96.4|49.38|5.49|
+| gdn_step_commit_layers_kernel |85.2|684.30|76.03|
+| bf16_f32_mmvf_multi_kernel |80.7|157.32|17.48|
+
+The single-column vocabulary kernel ran 76 times vs 92 with fixed
+--spec 3. It saved 111.8 µs per token at almost unchanged bandwidth.
+The denser verifier windows sometimes use the generic multi-column
+path, which rose from 98.9 to 191.0 µs per token outside shared
+projections. Nsight timing describes the work mix. Use the untraced
+runs above to compare end-to-end speeds.
+
+The engine tree matches 4051e06f8. stopping.bin and build-1cat/strata
+both hash to ec3c8eb343a4e2fb83fb1cf47d9d0eb8d802d23e07a66e2d5ffc7fcfd3ae833f
+(SHA-256). Host window_rule_test passed. All other code paths keep
+their existing launch settings. The hardware tests cover the V100 host only.
