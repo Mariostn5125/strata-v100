@@ -642,3 +642,32 @@ d_stop (4051e06f8) matched all 4,096 IDs. It reached 133.02 / 182.65 /
 last low-confidence draft. On cold call, eight lookup windows supplied
 25 accepted drafts out of 32. Repeat with five more passes, trace the
 new build and measure chained suffixes on top of it.
+
+### D · Long-roleplay confirmation, 11:16 UTC
+
+d_stop2 repeated all 4,096 IDs exactly. For a balanced comparison,
+e_ref + e_repeat and d_stop + d_stop2 each have two independent server
+starts with four cold prompts followed by four repeats per start.
+samechats.py checks the order, number of generated IDs and prefix lengths.
+The cold prefill rate for these 32,504-token prompts was 3197.54 →
+3201.99 tok/s. Using total reported generation time, cold decode was
+120.30 → 124.78, repeated decode 120.44 → 125.07. Mean attempts per
+256-token reply fell from 274.56 to 231.94, while accepted drafts went
+from 119.56 to 115.75. This includes the suffix path in both arms.
+
+Equal-weight means of reported rates across the matched four chats
+(harmonic means, all responses the same length) were 120.37 → 124.92
+(+3.78%). Restricting to free dialogue gives 120.33 → 124.02 (+3.07%).
+Including the earlier fixed ref3 measurements gives +3.71% and +2.98%
+respectively. The latter is right at noise. The first and second starts
+both have identical inputs and outputs, including the cold/repeated pairs.
+
+The final extension rule measures accepted / proposed MTP tokens over
+16 nonempty MTP windows. For the first four windows or below 60%, stop
+after one draft unless its probability reaches 0.72. In this range the
+cap is two, so the first trial's 46% boundary no longer changes behavior.
+At 60%, 75% and 87%, cap at three, four and five respectively and stop
+extending when the previous probability is below 0.55. Feed the actual
+draft count back to the verifier. An explicit --spec-min-p continues to
+apply its own filter. The selected config leaves it unset. No change to
+lookup limits, sampling, target logits or graph capture code.
