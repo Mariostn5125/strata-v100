@@ -6,6 +6,21 @@ Reference and candidates use explicit direct PLE on SSD, no table preload or RAM
 
 Test files live in ./cfg/lossless. longref.py takes the host lock, checks the grant, time reservations and empty GPU list and monitors VRAM at 200 ms intervals. It uses port 8097. Five fixed greedy requests of 256 IDs precede the extended tests. The earlier archive story/code fixtures are unchanged. Compare the 512 generated IDs per request using the full prompt ID hash as key, independent of slot admission order. Paired decode is the aggregate over the common interval from the later first ID to the earlier last ID.
 
+## PLE calibration · CPU only
+
+The v1.4 GGUF metadata supplies the three hash multipliers, 16 head offsets and vocabularies. Each token requests eight bigram and eight trigram rows. The PLE shard contains 160,003,584 rows. profile_rows.py in the private trial directory ranks rows using 131,831 tokens each from a literary archive (pg1661) and Python sources from strata_control and tools. Calibration excludes the separate pg834 roleplay archive and server.py evaluation code. Stable tie break by row ID. The 2,082,950 distinct indices produced toprows.u32 with SHA-256 28f30992b21306b695de4794f454f5fb2796c502c69e2dbef6593c831662e007. Only row IDs are stored in that file.
+
+The trial uses decoded FP32 rows to avoid adding rounding. Each 160-float row costs 640 bytes. The table below counts prompt accesses whose row is in the top set, including repeats. Each input has 4,096,000 lookups. The 256,000-token workloads use held-out texts repeated to length and end with either a railway-station roleplay instruction or the LRU code task.
+
+| Input | Unique rows | 256 MiB (419,430) | 512 MiB (838,860) | 1,024 MiB (1,677,721) |
+|---|---:|---:|---:|---:|
+| Roleplay |1,157,072|37.430%|41.994%|46.528%|
+| Python source |1,117,447|34.418%|37.539%|40.561%|
+| Prior archive + story |19,991|38.649%|40.704%|42.702%|
+| Prior archive + code |19,903|38.648%|40.702%|42.528%|
+
+The original archive fixtures are highly repetitive. Use the roleplay and Python source inputs for the cache comparison. Count actual prompt and speculative verify hits separately, since draft proposals add lookups outside the final output.
+
 # the V100 host V100 · SSD PLE and long context · 14 Dec 2026
 
 Branch v100-fast-dflash starts at v100-strata-main 8d87588f9. The baseline runtime is the previously checked v1.4 uniform GGUF pack. Existing RAM results below are historical. The new tests explicitly choose SSD-backed PLE. An omitted --ple-io permits the residency policy to lock the entire table. Explicit mmap prevents that promotion and allows normal OS page caching. Explicit direct requests unbuffered reads.
