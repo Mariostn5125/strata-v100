@@ -272,3 +272,15 @@ DL_DONE at 22:01 UTC. All three SHA-256 digests match unbound14-gguf/SHA256SUMS.
 Conversion completed at 22:17 UTC with nice 19 and CPU-only tools. $MODELS/unbound14-pack contains trunk40.gguf (21,226,937,504 bytes, 1,021 tensors and 320 splits), pack-trunk40 (786,178,346 bytes including tokenizer), expert-profile.bin (81,944 bytes), mtp-rt-iq4nl (520,699,584 bytes) and the launch config. All 40 native layout rows have types 12/12, 1,769,472 bytes per expert and checked file bounds. No separate trunk experts.bin. The drafter stores 256 IQ4_NL experts, 26 dense tensors. iq_pack used --compat-bf16 (140 exact and 242 rounded conversions, max reported error 0.00781). About 1.5 GiB remains on $MODELS. No intermediate model copies.
 
 The provisional strata-v100-unbound14-fast.json uses the main terminal, unmodified sm_70 executable and production arguments with the new paths. Only the test copies under ./cfg/gguf run, with localhost port 8097, private home and separate logs. Awaiting a GPU window.
+
+## GPU session starting 14 Dec 00:06 UTC
+
+Using the shared lock and server copies on 127.0.0.1:8097. Main loads all 10,240 experts in 16.88 GiB, the Q8_0 head is 540,344,320 bytes and the IQ4_NL MTP takes 546 MiB. The resident graph is active. Of 21 sm_70 switches GDN_SPLIT is dropped because the default lookup window of 12 exceeds the build's 8. Every layer uses the int8 prompt kernels. Prompt scratch borrows 1,453 slots (2.39 GiB) despite full residency. The first 13,324-token request read 6,439 MB of expert data, including 1,658 MB from storage. On the second pass storage fell to 213 MB. Treat cold-start comparisons with caution.
+
+g14main is the token reference. Five prompts in ./cfg/gguf/main.py (code, story, math, data, text), temperature zero, 256 raw engine token IDs each, no thinking. For speed each label covers two bench.py runs, each with two 512-token samples per decode case and one 3,274/13,324-token prompt pair. Results append to results.jsonl.
+
+| Arm | Code | Story | Think | 3,274 | 13,324 |
+|---|---:|---:|---:|---:|---:|
+| v1.3 production, supplied range | 146–154 | 105–112 | 150–166 | 1250–1400 | 2470–2530 |
+| g14main pass 1 |169.2|123.3|173.6|1679.8|1494.6|
+| g14main pass 2 |147.4|103.3|155.3|2148.6|2734.4|
