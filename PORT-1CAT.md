@@ -571,3 +571,10 @@ D repeats use adaptive.bin, SHA-256
 e4253617ac80b1888d73ab8c43ffdda8380312f0722b4d653c88f118825f8df5.
 d_confirm repeats mode 1 on the reduced build. d_gate additionally tests
 the existing --spec-min-p 0.30 to end a chain on low confidence.
+
+10:24 UTC. d_confirm passed the six requests, all four long chats twice
+and the train prompt twice (4,096 generated IDs). Five speed passes gave
+130.20 / 179.42 / 184.36 tok/s. The original +4.95% think gain shrank to
++2.38% against ref3. Greedy train measured 179.63 tok/s vs 179.80 on
+e_orig (time after the first token). Long decode was 128.10 / 121.25 /
+115.75, mean 121.49, and 125.10 on call. Compare with e_ref before selection.
