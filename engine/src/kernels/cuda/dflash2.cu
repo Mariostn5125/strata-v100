@@ -1469,8 +1469,11 @@ __global__ void rms_quant_kernel(const float* h_, const float* gamma, float* xn_
 }
 
 // conv (as conv_kernel, no residual) then the planar quantization: grid (ceil(H / 32 / 8), rows), 256 threads
+template <bool Qwen4Volta>
 __global__ void conv_quant_kernel(const float* x_, const float* dyn_, int dyn_stride, const float* base, int H, int group,
                                   int8_t* xq_, float* xd_) {
+    // Fold the channel-to-group division and the row bounds for df2_volta_conv.
+    if constexpr (Qwen4Volta) { H = 2048; group = 16; dyn_stride = 512; }
     const float* DF2_PDL_RESTRICT x = x_;
     const float* DF2_PDL_RESTRICT dyn = dyn_;
     const int blk = blockIdx.x * 8 + (threadIdx.x >> 5), b = blockIdx.y, lane = threadIdx.x & 31;
@@ -1490,9 +1493,12 @@ __global__ void conv_quant_kernel(const float* x_, const float* dyn_, int dyn_st
 
 // h += conv(x) (the finish convolution with its residual), then RMS norm of the new h with `gamma` -> xn (optional) and the planar quantization.
 // One block of 1024 threads per row: a warp owns whole 32-blocks (80 of them for 2560), so the quantization needs no exchange.
+template <bool Qwen4Volta>
 __global__ void __launch_bounds__(1024) conv_rms_quant_kernel(const float* x_, const float* dyn_, int dyn_stride, const float* base,
                                                               float* h_, const float* gamma, float* xn_, int H, int group,
                                                               float eps, int8_t* xq_, float* xd_) {
+    // Fold the channel-to-group division and the row bounds for df2_volta_conv.
+    if constexpr (Qwen4Volta) { H = 2048; group = 16; dyn_stride = 512; }
     const float* DF2_PDL_RESTRICT x = x_;
     const float* DF2_PDL_RESTRICT dyn = dyn_;
     float* DF2_PDL_RESTRICT h = h_;
@@ -2008,6 +2014,11 @@ bool df2_tune_sm70(int dev) {
     });
 }
 
+bool df2_volta_conv(int hidden, int group, int stride) {
+    int dev = 0;
+    return hidden == 2048 && group == 16 && stride == 512 && df2_current_dev(dev) && df2_tune_sm70(dev);
+}
+
 bool df2_dev_is_sm80_plus(int dev) {
     static strata::core::PerDeviceFlag<> sm80_dev;
     return sm80_dev.get(dev, [](int d) {
@@ -2158,7 +2169,11 @@ void df2_attention_bf16(const float* q, const uint16_t* kring, const uint16_t* v
 void df2_conv_rms_quant(const float* x, const float* dyn, int dyn_stride, const float* base, float* h, const float* gamma, float* xn, int rows, int H, int group,
                         float eps, void* xq, float* xd, void* stream) {
     if (H > 3 * 1024) throw std::invalid_argument("df2_conv_rms_quant: H too large");
-    launch_pdl(conv_rms_quant_kernel, dim3(rows), dim3(1024), 0, (cudaStream_t) stream, x, dyn, dyn_stride, base, h, gamma, xn, H, group, eps, static_cast<int8_t*>(xq), xd);
+    auto kernel = conv_rms_quant_kernel<false>;
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+    if (df2_volta_conv(H, group, dyn_stride)) kernel = conv_rms_quant_kernel<true>;
+#endif
+    launch_pdl(kernel, dim3(rows), dim3(1024), 0, (cudaStream_t) stream, x, dyn, dyn_stride, base, h, gamma, xn, H, group, eps, static_cast<int8_t*>(xq), xd);
     check("conv_rms_quant");
 }
 
@@ -2433,7 +2448,11 @@ void df2_rms_quant(const float* h, const float* gamma, float* xn, int rows, int 
 }
 
 void df2_conv_quant(const float* x, const float* dyn, int dyn_stride, const float* base, int rows, int H, int group, void* xq, float* xd, void* stream) {
-    launch_pdl(conv_quant_kernel, dim3((H / 32 + 7) / 8, rows), dim3(256), 0, (cudaStream_t) stream, x, dyn, dyn_stride, base, H, group, static_cast<int8_t*>(xq), xd);
+    auto kernel = conv_quant_kernel<false>;
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+    if (df2_volta_conv(H, group, dyn_stride)) kernel = conv_quant_kernel<true>;
+#endif
+    launch_pdl(kernel, dim3((H / 32 + 7) / 8, rows), dim3(256), 0, (cudaStream_t) stream, x, dyn, dyn_stride, base, H, group, static_cast<int8_t*>(xq), xd);
     check("conv_quant");
 }
 

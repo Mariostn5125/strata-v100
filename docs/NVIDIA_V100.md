@@ -50,6 +50,15 @@ decided per architecture when the engine is built.
 | Dense 2-4 column GEMVs and the head | the interleaved `native_mmvq_il` with a Volta rows table (`STRATA_SM70_TABLE=1`), and decoupled 6-token launch (`STRATA_B6_MMVQ_ROWS=1`). Opt-in `STRATA_Q8_INPLACE=1` converts dense `Q8_0` matrices in-place (`+0.0 MiB` VRAM) to split planes with bit-exact prefill dequantization and `6` blocks/SM on Volta. |
 | Hyper-connection read | coalesced 4-block `Q8_0` down projection (`STRATA_GR_Q8_DOWN_MODE=2`), split mid (`STRATA_GR_Q8_UP_COLS=16`), and pre-normalized up projection (`STRATA_GR_Q8_UP_MODE=2`). Bit-exact to the unfused `Q8_0` HC kernels. |
 
+### Qwen4-35B-A3B DFlash2
+
+With a CUDA 12 build for `sm_70`, the GGUF engine and `strata-q4-lite` can use the
+[Qwen4 DFlash2 drafter](QWEN4_35B.md). Auto still selects MTP. The GGUF path uses
+signed DP4A for the Q4 projections and tiled FP32 attention. It keeps the ring in
+FP32 and preserves the verifier's token choices in the [V100 greedy checks](../DFLASH-V100.md).
+Set `STRATA_DF2_SM70=0` to compare against the original kernel selection. This leaves
+drafting enabled. To test without drafting, omit both `--draft` and `--mtp` and disable lookup.
+
 ## Default `sm_70` table & `volta-forever` detection
 
 Every single-GPU or uniform-`sm_70` run enables 21 bit-exact switches by default (`STRATA_SM70_PERF=0` or `STRATA_DEFAULTS=026` turns the table off; any individual switch you set yourself wins):

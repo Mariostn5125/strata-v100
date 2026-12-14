@@ -1122,7 +1122,7 @@ def qwen4_vram_gb(data_dir: str | Path | None = None, engine: str | os.PathLike[
 
 def qwen4_window_for(backend: str | None, archs: Any = None, vram_mib: float | None = None,
                      slots: int | float | None = None, *, strata_tier: bool = False) -> int:
-    """Measured `--spec` window width for Qwen4-35B-A3B DFlash2 on NVIDIA (`sm_75+`):
+    """Default `--spec` window width for Qwen4-35B-A3B DFlash2 on NVIDIA (`sm_70+`):
     - `.strata` (`strata-q4-lite`): 5 (`--spec 5 --draft-conf 0.5` avoids low-acceptance tail expert fan-out, +25..35 tok/s over w=8).
     - GGUF (`strata`): 6 (`--spec 6 --draft-conf 0.35`, 14..15/15 workload wins across sm_120, sm_89, and 12 GB sm_86)."""
     return QWEN4_STRATA_WINDOW if strata_tier else QWEN4_GGUF_WINDOW

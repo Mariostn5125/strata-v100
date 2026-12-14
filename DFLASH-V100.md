@@ -149,6 +149,22 @@ the original, as did all 1,280 target tokens versus plain. The CPU-reference GEM
 captures, eight replays and a rebuild each. The Qwen4 graph hash remained `87d0dd7e7f986e6f`.
 Both engine binaries linked with the optimized kernels.
 
+### Further optimizations
+
+The Qwen4 convolution stride is 512 with 2,048 channels and groups of 16. Specializing these
+dimensions lets the compiler fold integer divisions and bounds checks. Median times over three
+runs of 2,000 calls fell from 2.75 to 2.53 µs for convolution plus quantization and from 6.19
+to 5.26 µs for the residual, RMS and quantization kernel. The output hashes matched.
+The integrated test of the specialized kernels took 1.2037 GPU ms/round (1.2277 wall)
+and retained all 584 draft traces and 1,280 undrafted output IDs. With the new kernel
+defaults disabled in the same attention/GEMM build, the drafter took 1.5163 GPU ms/round.
+
+Other experiments did not justify changes. Disabling the forked streams took 1.2368 ms
+and the alternate head took 1.2228 ms, compared with 1.2244 ms before convolution tuning.
+A four-column specialization for short accepted prefixes passed 240 CPU cases, but slowed
+the context projection at three columns from 28.0 to 30.9 µs. Including that change took
+1.2107 ms/round versus 1.2048 for the convolution prototype alone.
+
 ## GPU validation
 
 ### Greedy output
@@ -163,6 +179,9 @@ The table shows the integrated width-8 run at 0.35 (`dfcheck`) with lookup disab
 | think | 256/256 | 202/254 | 79.5% |
 | sql | 256/256 | 111/205 | 54.1% |
 | science | 256/256 | 128/218 | 58.7% |
+
+With `--launch-settings`, the plain run used normal scheduling and no lookup. The width-8
+run also used the regular cache and suffix lookup. Both produced all 1,280 reference IDs.
 
 ### Sampled decode
 
@@ -199,3 +218,7 @@ width-3 MTP settings. The DFlash2 kernel changes have no effect on the MTP path.
 | dfv8c35 | 211.9 · 66.8% | 132.1 · 53.4% | 233.9 · 70.4% |
 | dfv8c50 | 198.2 · 71.7% | 125.3 · 61.0% | 233.4 · 81.0% |
 | mtp3c | 166.1 · 77.0% | 122.7 · 41.8% | 172.6 · 82.4% |
+| dfv7c40 | 194.0 · 66.2% | 127.0 · 53.8% | 224.2 · 75.5% |
+| dfv8c35bf | 131.6 · 62.3% | 100.3 · 50.8% | 191.6 · 72.8% |
+| dfv8c40 | 194.9 · 65.2% | 121.8 · 51.4% | 232.1 · 72.7% |
+| dfv7c50 | 198.3 · 72.6% | 106.3 · 61.8% | 196.1 · 78.3% |
